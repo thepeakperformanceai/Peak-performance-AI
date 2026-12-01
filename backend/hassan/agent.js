@@ -491,10 +491,11 @@ const createAgent = (deps) => {
       record(lead, 'system', `Filled the lead form. ${(f.answers || []).map(a => `${a.question} ${a.answer}`).join(' · ')}`, { kind: 'note' });
 
       const who = `${f.name || 'Someone'} (+${phone})`;
-      // Already chatting, booked or with a person: don't send a second opener.
-      if (lead.messages.some(m => m.by === 'lead') || lead.paused || lead.stage === 'booked') {
+      // Already chatting, booked, with a person, or messaged by us in the last 2 days: no second opener.
+      const recentlyMessaged = lead.lastOutboundAt && now() - new Date(lead.lastOutboundAt) < 48 * HOUR;
+      if (lead.messages.some(m => m.by === 'lead') || lead.paused || lead.stage === 'booked' || recentlyMessaged) {
         const saved = await store.saveLead(lead);
-        await alert(`Form lead already in a chat: ${f.name || phone}`, `${who} filled the lead form. They're already in a WhatsApp chat, so Hassan didn't send another opener.\n\n${answersText}`);
+        await alert(`Form lead already in a chat: ${f.name || phone}`, `${who} filled the lead form. They're already in a WhatsApp chat (or were messaged recently), so Hassan didn't send another opener.\n\n${answersText}`);
         return { lead: saved, action: 'already_in_chat' };
       }
 

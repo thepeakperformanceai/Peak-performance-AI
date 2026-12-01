@@ -664,3 +664,11 @@ test('form lead: when they reply, Hassan sees their form answers but not interna
   assert.match(prompt, /This week/);
   assert.doesNotMatch(prompt, /HASSAN: Filled the lead form/);
 });
+
+test('form lead: someone the team already started a chat with gets no second opener', async () => {
+  const s = setup();
+  await s.agent.staffStart('+923365695777', 'Iqbal');
+  const r = await s.agent.formLead(parseLead(iqbalRaw));
+  assert.strictEqual(r.action, 'already_in_chat');
+  assert.strictEqual(s.wa.sent.length, 1);
+});
