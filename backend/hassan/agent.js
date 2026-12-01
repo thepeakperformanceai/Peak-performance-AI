@@ -466,6 +466,67 @@ const createAgent = (deps) => {
     });
   };
 
+  // ── Meta lead form: someone filled the form, so Hassan messages them first ──
+  // f = { id, createdAt, name, phone, answers: [{question, answer}] }
+  const formLead = async (f) => {
+    const phone = normalizePhone(f.phone);
+    const answersText = (f.answers || []).map(a => `${a.question} ${a.answer}`).join('\n');
+    if (!phone) {
+      await alert(`Form lead with no usable WhatsApp number: ${f.name || 'unknown'}`,
+        `${f.name || 'Someone'} filled the lead form but the number "${f.phone || ''}" isn't a valid WhatsApp number, so Hassan couldn't message them.\n\n${answersText}`);
+      return { skipped: 'bad_phone' };
+    }
+    return serial(phone, async () => {
+      let lead = await store.getLead(phone);
+      if (lead && (lead.formLeadIds || []).includes(f.id)) return { skipped: 'already_seen' };
+      if (!lead) lead = { phone, stage: 'new', messages: [], followUpsSent: [], paused: false };
+
+      lead.fromForm = true;
+      lead.formAt = f.createdAt || now();
+      lead.formLeadIds = [...(lead.formLeadIds || []), f.id];
+      lead.formAnswers = f.answers || [];
+      if (f.name && !lead.name) lead.name = f.name.trim();
+      if (!lead.service) lead.service = 'assessment';
+      if (lead.stage === 'new') lead.stage = 'qualified';
+      record(lead, 'system', `Filled the lead form. ${(f.answers || []).map(a => `${a.question} ${a.answer}`).join(' · ')}`, { kind: 'note' });
+
+      const who = `${f.name || 'Someone'} (+${phone})`;
+      // Already chatting, booked or with a person: don't send a second opener.
+      if (lead.messages.some(m => m.by === 'lead') || lead.paused || lead.stage === 'booked') {
+        const saved = await store.saveLead(lead);
+        await alert(`Form lead already in a chat: ${f.name || phone}`, `${who} filled the lead form. They're already in a WhatsApp chat, so Hassan didn't send another opener.\n\n${answersText}`);
+        return { lead: saved, action: 'already_in_chat' };
+      }
+
+      const first = String(f.name || lead.name || '').trim().split(/\s+/)[0] || 'there';
+      const useForm = !!cfg.whatsapp.templates.form;
+      const tpl = useForm ? cfg.whatsapp.templates.form : cfg.whatsapp.templates.open;
+      const text = String((useForm && cfg.whatsapp.formText) || cfg.whatsapp.openText || '').replace('{{1}}', first);
+      let sent = false; let why = '';
+      if (!tpl) why = 'no opening template is set up';
+      else {
+        try {
+          const waId = await wa.sendTemplate(cfg, phone, tpl, [first]);
+          record(lead, 'hassan', text, { waId, kind: 'template' });
+          lead.lastOutboundAt = now();
+          await store.bumpStat(monthKey(now()), 'templatesSent');
+          sent = true;
+        } catch (e) {
+          why = e.response?.data?.error?.message || e.message;
+          log.error('[hassan] form lead template failed:', why);
+          record(lead, 'system', `Opening message not sent: ${why}`, { kind: 'note', failed: true });
+        }
+      }
+      const saved = await store.saveLead(lead);
+      if (sent) {
+        await alert(`New form lead: ${f.name || phone}. Hassan messaged them`, `${who} filled the lead form and Hassan has sent them a WhatsApp. He'll take over when they reply.\n\n${answersText}`);
+      } else {
+        await alert(`New form lead: ${f.name || phone}. MESSAGE THEM YOURSELF`, `${who} filled the lead form but Hassan couldn't message them (${why}). Please message them on WhatsApp.\n\n${answersText}`);
+      }
+      return { lead: saved, action: sent ? 'messaged' : 'not_sent', why };
+    });
+  };
+
   const setPaused = (phone, paused) => serial(phone, async () => {
     const lead = await store.getLead(phone);
     if (!lead) throw Object.assign(new Error('Lead not found'), { statusCode: 404 });
@@ -475,7 +536,7 @@ const createAgent = (deps) => {
     return store.saveLead(lead);
   });
 
-  return { handleInbound, respond, runScheduled, staffReply, staffStart, setPaused, followUpLead };
+  return { handleInbound, respond, runScheduled, staffReply, staffStart, formLead, setPaused, followUpLead };
 };
 
 // 0300 1234567 / +92 300 1234567 / 923001234567 -> 923001234567

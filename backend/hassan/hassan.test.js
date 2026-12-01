@@ -578,3 +578,89 @@ test('webhook messages carry which of our numbers they were sent to', () => {
   const [m] = parseWebhook({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '111' }, messages: [{ id: 'x', from: '923001234567', timestamp: '1700000000', type: 'text', text: { body: 'hi' } }] } }] }] });
   assert.strictEqual(m.to, '111');
 });
+
+// ── Meta lead forms ──────────────────────────────────────────────────────────
+const { parseLead } = require('./leadforms');
+const iqbalRaw = {
+  id: '3720595014774837', created_time: '2026-12-01T13:29:00+0000',
+  field_data: [
+    { name: 'which_area_do_you_live_in?', values: ['DHA'] },
+    { name: 'the_assessment_is_pkr_8,000,_in_person_at_our_dha_lab._does_that_work_for_you?', values: ["yes,_i'd_like_to_book"] },
+    { name: 'when_would_you_like_to_come_in?', values: ['this_week'] },
+    { name: 'full_name', values: ['Iqbal Qadrijfhvw'] },
+    { name: 'whatsapp_number', values: ['+923365695777'] }
+  ]
+};
+
+test('parseLead pulls name, WhatsApp number and readable answers', () => {
+  const f = parseLead(iqbalRaw);
+  assert.strictEqual(f.name, 'Iqbal Qadrijfhvw');
+  assert.strictEqual(f.phone, '+923365695777');
+  assert.deepStrictEqual(f.answers.map(a => a.answer), ['DHA', "Yes, i'd like to book", 'This week']);
+  assert.strictEqual(f.answers[0].question, 'Which area do you live in?');
+});
+
+test('form lead: Hassan sends the opening template, notes the answers and alerts Faraz', async () => {
+  const s = setup();
+  const r = await s.agent.formLead(parseLead(iqbalRaw));
+  assert.strictEqual(r.action, 'messaged');
+  assert.strictEqual(s.wa.sent.length, 1);
+  assert.strictEqual(s.wa.sent[0].to, '923365695777');
+  assert.strictEqual(s.wa.sent[0].template, 'pp_open');
+  assert.deepStrictEqual(s.wa.sent[0].params, ['Iqbal']);
+  const lead = await s.store.getLead('923365695777');
+  assert.strictEqual(lead.fromForm, true);
+  assert.strictEqual(lead.stage, 'qualified');
+  assert.strictEqual(lead.service, 'assessment');
+  assert.ok(lead.messages.some(m => m.by === 'system' && /DHA/.test(m.text)));
+  assert.ok(lead.messages.some(m => m.by === 'hassan' && m.kind === 'template' && /Hi Iqbal/.test(m.text)));
+  assert.match(s.alerts[0], /New form lead: Iqbal/);
+});
+
+test('form lead: the same submission is never messaged twice', async () => {
+  const s = setup();
+  await s.agent.formLead(parseLead(iqbalRaw));
+  const r = await s.agent.formLead(parseLead(iqbalRaw));
+  assert.strictEqual(r.skipped, 'already_seen');
+  assert.strictEqual(s.wa.sent.length, 1);
+});
+
+test('form lead: someone already chatting gets no second opener', async () => {
+  const s = setup([{ reply: 'Hi Ali! Would you like a Full Body Assessment?', stage: 'qualified' }]);
+  await s.say('hi');
+  const before = s.wa.sent.length;
+  const r = await s.agent.formLead({ ...parseLead(iqbalRaw), id: 'x1', phone: '923001234567' });
+  assert.strictEqual(r.action, 'already_in_chat');
+  assert.strictEqual(s.wa.sent.length, before);
+  assert.strictEqual((await s.store.getLead('923001234567')).fromForm, true);
+});
+
+test('form lead: bad number alerts Faraz instead of sending', async () => {
+  const s = setup();
+  const r = await s.agent.formLead({ ...parseLead(iqbalRaw), phone: '123' });
+  assert.strictEqual(r.skipped, 'bad_phone');
+  assert.strictEqual(s.wa.sent.length, 0);
+  assert.match(s.alerts[0], /no usable WhatsApp number/);
+});
+
+test('form lead: if WhatsApp refuses, Faraz is told to message them himself', async () => {
+  const s = setup();
+  s.wa.sendTemplate = async () => { throw new Error('Template name does not exist'); };
+  const r = await s.agent.formLead(parseLead(iqbalRaw));
+  assert.strictEqual(r.action, 'not_sent');
+  assert.match(s.alerts[0], /MESSAGE THEM YOURSELF/);
+});
+
+test('form lead: when they reply, Hassan sees their form answers but not internal notes', async () => {
+  const s = setup([{ reply: 'Great! I have Wed 2 Dec, 6pm or 6:30pm. Which suits you?', stage: 'slot_offered' }]);
+  await s.agent.formLead(parseLead(iqbalRaw));
+  await s.agent.handleInbound({ id: 'r1', from: '923365695777', at: s.now(), type: 'text', text: 'yes please' });
+  const { buildUserPrompt } = require('./brain');
+  const input = s.brain.calls[0];
+  assert.ok(input.lead.fromForm);
+  assert.deepStrictEqual(input.lead.formAnswers.map(a => a.answer), ['DHA', "Yes, i'd like to book", 'This week']);
+  const prompt = buildUserPrompt({ ...input, slots: [] });
+  assert.match(prompt, /THEIR FORM ANSWERS/);
+  assert.match(prompt, /This week/);
+  assert.doesNotMatch(prompt, /HASSAN: Filled the lead form/);
+});
