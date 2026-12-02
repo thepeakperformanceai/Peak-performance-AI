@@ -375,7 +375,7 @@ test('reminder: free-form inside the window, template for ad lead outside it', a
   const r = await h.agent.runScheduled();
   assert.strictEqual(r.reminders, 1);
   const last = h.wa.sent[h.wa.sent.length - 1];
-  assert.ok(last.body ? /see you/.test(last.body) : last.template === 'pp_reminder');
+  assert.ok(last.body ? /reminder/.test(last.body) : last.template === 'pp_reminder');
   // not repeated
   assert.strictEqual((await h.agent.runScheduled()).reminders, 0);
 });
@@ -542,8 +542,9 @@ test('no reminder right after booking (the confirmation is enough)', async () =>
   h.store.bookings[0].createdAt = h.now().toISOString();
   h.advance(5 * HOUR); // now ~24h before: inside the day-before window, but booked only 5h ago
   assert.strictEqual((await h.agent.runScheduled()).reminders, 0);
-  h.advance(16 * HOUR); // ~3h before the slot... and then 2 hours before
-  h.advance(0.6 * HOUR);
+  h.advance(16.6 * HOUR); // ~7h before: booked <30h ahead, so no separate day-before reminder
+  assert.strictEqual((await h.agent.runScheduled()).reminders, 0);
+  h.advance(5.4 * HOUR); // 2 hours before
   assert.strictEqual((await h.agent.runScheduled()).reminders, 1, 'the 2-hour reminder still goes');
 });
 
@@ -763,4 +764,17 @@ test('a booked client saying not interested goes to Faraz, not the guide', async
   assert.strictEqual(lead.stage, 'handoff');
   assert.ok(lead.paused);
   assert.ok(!s.wa.sent.some(m => m.document));
+});
+
+test('booked the night before: no "day before" reminder, only the on-the-day one', async () => {
+  const s = setup();
+  const start = new Date(s.now().getTime() + 19 * 60 * 60 * 1000); // like Ammaar: booked 22:57 for 6pm next day
+  await s.store.saveLead({ phone: '923331112222', name: 'Ammaar', stage: 'booked', messages: [{ by: 'lead', text: 'Ammaar Allana', at: s.now() }], followUpsSent: [], paused: false, lastInboundAt: s.now(), lastOutboundAt: s.now() });
+  await s.store.createBooking({ phone: '923331112222', start, service: 'assessment', location: 'Peak Performance Lab, Khayaban-e-Rahat', status: 'booked', createdAt: s.now() });
+  s.advance(12.1 * 60 * 60 * 1000); // next morning 11am
+  assert.strictEqual((await s.agent.runScheduled()).reminders, 0);
+  s.advance(4.5 * 60 * 60 * 1000); // ~2h before
+  assert.strictEqual((await s.agent.runScheduled()).reminders, 1);
+  const last = s.wa.sent[s.wa.sent.length - 1];
+  assert.match(last.body, /today at/);
 });

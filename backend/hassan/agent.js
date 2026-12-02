@@ -437,13 +437,25 @@ const createAgent = (deps) => {
     // Booked recently? They've just had the confirmation, so no reminder yet.
     const bookedAgo = b.createdAt ? t - new Date(b.createdAt).getTime() : Infinity;
     if (bookedAgo < (due.key === 'day_before' ? 12 : 3) * HOUR) return null;
+    // Booked less than ~a day ahead: the confirmation was the day-before message; only the on-the-day reminder goes.
+    const bookedAhead = b.createdAt ? start - new Date(b.createdAt).getTime() : Infinity;
+    if (due.key === 'day_before' && bookedAhead < 30 * HOUR) {
+      b.remindersSent = [...(b.remindersSent || []), due.key];
+      await store.saveBooking(b);
+      return null;
+    }
 
     const service = cfg.services[b.service] || { label: 'session' };
     const n = firstName(lead);
     const when = label(new Date(b.start));
     let ok = false;
     if (serviceWindowOpen(lead, t)) {
-      ok = await sendText(lead, `Hi ${n || 'there'}, see you ${when} at ${b.location} for your ${service.label}. Please wear sportswear and trainers. Reply here if anything changes.`);
+      const time = new Date(b.start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Karachi' }).replace(':00', '').replace(' ', '').toLowerCase();
+      const sameDay = new Date(b.start).toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi' }) === new Date(t).toLocaleDateString('en-GB', { timeZone: 'Asia/Karachi' });
+      const text = due.key === 'two_hours'
+        ? `Hi ${n || 'there'}, just a reminder that we'll see you today at ${time} at ${b.location}. Wear sportswear and trainers, and reply here if you're running late.`
+        : `Hi ${n || 'there'}, a quick reminder about your ${service.label} ${sameDay ? 'today' : 'tomorrow'} at ${time} at ${b.location}. Reply here if you need to change the time.`;
+      ok = await sendText(lead, text);
     } else {
       ok = await sendTemplate(lead, cfg.whatsapp.templates.reminder, [n || 'there', when], `Reminder for ${when} (template)`);
     }
