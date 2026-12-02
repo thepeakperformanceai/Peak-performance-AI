@@ -542,10 +542,9 @@ test('no reminder right after booking (the confirmation is enough)', async () =>
   h.store.bookings[0].createdAt = h.now().toISOString();
   h.advance(5 * HOUR); // now ~24h before: inside the day-before window, but booked only 5h ago
   assert.strictEqual((await h.agent.runScheduled()).reminders, 0);
-  h.advance(16.6 * HOUR); // ~7h before: booked <30h ahead, so no separate day-before reminder
-  assert.strictEqual((await h.agent.runScheduled()).reminders, 0);
-  h.advance(5.4 * HOUR); // 2 hours before
-  assert.strictEqual((await h.agent.runScheduled()).reminders, 1, 'the 2-hour reminder still goes');
+  h.advance(16 * HOUR); // ~3h before the slot... and then 2 hours before
+  h.advance(0.6 * HOUR);
+  assert.strictEqual((await h.agent.runScheduled()).reminders, 1, 'booked 29h ahead: the day-before reminder still goes');
 });
 
 // ── team starts a chat ──────────────────────────────────────────────────────

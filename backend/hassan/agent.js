@@ -437,9 +437,10 @@ const createAgent = (deps) => {
     // Booked recently? They've just had the confirmation, so no reminder yet.
     const bookedAgo = b.createdAt ? t - new Date(b.createdAt).getTime() : Infinity;
     if (bookedAgo < (due.key === 'day_before' ? 12 : 3) * HOUR) return null;
-    // Booked less than ~a day ahead: the confirmation was the day-before message; only the on-the-day reminder goes.
+    // Booked less than a day ahead: the confirmation was their day-before message, so only the
+    // on-the-day reminder goes (it still lands inside WhatsApp's 24h free-reply window).
     const bookedAhead = b.createdAt ? start - new Date(b.createdAt).getTime() : Infinity;
-    if (due.key === 'day_before' && bookedAhead < 30 * HOUR) {
+    if (due.key === 'day_before' && bookedAhead < 22 * HOUR) {
       b.remindersSent = [...(b.remindersSent || []), due.key];
       await store.saveBooking(b);
       return null;
