@@ -65,7 +65,7 @@ const config = () => ({
   freeGuide: {
     enabled: bool(process.env.HASSAN_FREE_GUIDE, true),
     // Public link Meta downloads the PDF from. Default: served by this backend.
-    url: process.env.HASSAN_FREE_GUIDE_URL || `${String(process.env.HASSAN_PUBLIC_URL || 'https://peakaiperformance.com').replace(/\/$/, '')}/api/whatsapp/webhook/free-guide.pdf`,
+    url: process.env.HASSAN_FREE_GUIDE_URL || `${String(process.env.HASSAN_PUBLIC_URL || 'https://backend.peakaiperformance.com').replace(/\/$/, '')}/api/whatsapp/webhook/free-guide.pdf`,
     file: process.env.HASSAN_FREE_GUIDE_FILE || require('path').join(__dirname, '..', 'assets', 'guides', 'Peak-Performance-Mobility-Guide.pdf'),
     filename: process.env.HASSAN_FREE_GUIDE_FILENAME || 'Peak Performance Mobility Guide.pdf',
     caption: process.env.HASSAN_FREE_GUIDE_CAPTION || 'Peak Performance Mobility Guide'
