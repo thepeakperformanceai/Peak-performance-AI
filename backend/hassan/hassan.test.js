@@ -803,3 +803,21 @@ test('after booking, Hassan asks for height, weight and email, then emails Faraz
   assert.ok(h.alerts.some(a => /Profile details: Ali Khan/.test(a)));
   assert.strictEqual(lead.stage, 'booked');
 });
+
+// ── "Next week" means no nudges this week ───────────────────────────────────
+test('lead says "will let u know but next week": no same-day/day-1/day-3 nudges, only day 7', async () => {
+  const h = setup([
+    { reply: 'I have Thursday at 7pm or Saturday at 6:30pm open. Which suits you best?', stage: 'slot_offered' },
+    { reply: 'No problem. For next week, I have Monday at 7pm or Tuesday at 6:30pm open.', stage: 'slot_offered' }
+  ]);
+  await h.say('how much is the assessment?');
+  await h.say('Will let u know but next week');
+  h.advance(2.5 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), null);
+  h.advance(22 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), null);
+  h.advance(50 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), null);
+  const before = h.wa.sent.length;
+  h.advance(84 * HOUR); await h.agent.followUpLead('923001234567');
+  const lead = await h.store.getLead('923001234567');
+  assert.ok(lead.followUpsSent.includes('day7'), 'day 7 check-in is the only one attempted');
+  assert.ok(h.wa.sent.slice(0, before).every(m => !/lock one in|Quick one/.test(m.body || '')), 'no nudges before day 7');
+});

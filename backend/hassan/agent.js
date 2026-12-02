@@ -15,6 +15,9 @@ const BOT_REPLY = "Yes, I'm Hassan, Peak Performance's AI assistant. Happy to he
 // Said they're not interested: thank them, give the free guide, no pitch.
 const NOT_INTERESTED_REPLY = (name) => `No problem at all${name ? `, ${name}` : ''}, thanks for letting me know. Here's a free 10-minute mobility routine our physios put together. You can do it at home, no equipment needed.`;
 const NOT_INTERESTED_AGAIN = 'No problem at all. Take care!';
+// "Next week", "I'll let you know", "will think about it", "baad mein"...: they've told us when, so don't nudge.
+const DEFERRAL = /\b(next week|next month|after (eid|the weekend|this week)|let (u|you) know|will (think|confirm|decide|check|get back|inform)|i'?ll (think|confirm|decide|check|get back|inform)|think about it|get back to (u|you)|later|not this week|busy this week|baad mein|bad mein|baad me|soch( ke| kar)?|sochta|sochti|batata|batati|bata dunga|bata dungi)\b/i;
+
 // Profile details we collect after booking, so the client's profile is ready when they arrive.
 const PROFILE_ASK = 'To set up your profile before you arrive, could you send your height, weight and email address?';
 const profileMissing = (p = {}) => [!p.heightCm && 'height', !p.weightKg && 'weight', !p.email && 'email address'].filter(Boolean);
@@ -413,12 +416,12 @@ const createAgent = (deps) => {
   const FOLLOW_UPS = [
     { key: 'same_day', afterHours: 2, from: 'outbound', freeForm: true,
       text: (n, lead) => lead.mentionedPain
-        ? `Hi ${n || 'there'}, I can still hold a slot with our physio this week so it can be assessed. Want me to lock one in?`
-        : `Hi ${n || 'there'}, I can still hold an evening slot for you this week. Want me to lock one in?` },
+        ? `Hi ${n || 'there'}, happy to hold a slot with our physio so it can be assessed properly. Want me to lock one in?`
+        : `Hi ${n || 'there'}, happy to hold an evening slot for you. Want me to lock one in?` },
     { key: 'day1', afterHours: 22, from: 'inbound', freeForm: true,
       text: (n, lead) => lead.mentionedPain
-        ? `Quick one${n ? `, ${n}` : ''}: shall I book you in with our physiotherapist this week, so it gets assessed properly?`
-        : `Quick one${n ? `, ${n}` : ''}: most people who come in are surprised by their left-right difference. Want to find yours this week?` },
+        ? `Quick one${n ? `, ${n}` : ''}: shall I book you in with our physiotherapist, so it gets assessed properly?`
+        : `Quick one${n ? `, ${n}` : ''}: most people who come in are surprised by their left-right difference. Want to find yours?` },
     { key: 'day3', afterHours: 72, from: 'inbound', template: 'day3',
       note: 'Day 3 follow-up (template)' },
     { key: 'day7', afterHours: 156, from: 'inbound', template: 'day7',
@@ -432,6 +435,13 @@ const createAgent = (deps) => {
     if (new Date(lead.lastOutboundAt) < new Date(lead.lastInboundAt)) return null; // we owe them a reply
     const t = now().getTime();
     const sent = new Set(lead.followUpsSent || []);
+    // They said "next week" / "I'll let you know": no nudges in the next few days, only the day-7 check-in.
+    const lastSaid = [...(lead.messages || [])].reverse().find(m => m.by === 'lead')?.text || '';
+    if (DEFERRAL.test(lastSaid) && ['same_day', 'day1', 'day3'].some(k => !sent.has(k))) {
+      ['same_day', 'day1', 'day3'].forEach(k => sent.add(k));
+      lead.followUpsSent = [...sent];
+      await store.saveLead(lead);
+    }
 
     for (const f of FOLLOW_UPS) {
       if (sent.has(f.key)) continue;
