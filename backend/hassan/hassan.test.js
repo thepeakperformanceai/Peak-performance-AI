@@ -37,6 +37,7 @@ const fakeWa = () => {
   return { sent,
     async sendText(c, to, body) { sent.push({ to, body }); return `out${sent.length}`; },
     async sendTemplate(c, to, name, params) { sent.push({ to, template: name, params }); return `tpl${sent.length}`; },
+    async sendDocument(c, to, link, filename, caption) { sent.push({ to, document: link, filename, caption }); return `doc${sent.length}`; },
     async markRead() {} };
 };
 
@@ -671,4 +672,49 @@ test('form lead: someone the team already started a chat with gets no second ope
   const r = await s.agent.formLead(parseLead(iqbalRaw));
   assert.strictEqual(r.action, 'already_in_chat');
   assert.strictEqual(s.wa.sent.length, 1);
+});
+
+// ── Not interested: free guide ───────────────────────────────────────────────
+
+
+test('not interested: spots English and Roman Urdu, but not other messages', () => {
+  for (const t of ["Sorry I'm not interested", 'no thanks', 'not right now', 'maybe later', 'abhi nahi', 'mujhe nahi chahiye', 'interested nahi hoon'])
+    assert.ok(detectIntent(t).notInterested, t);
+  for (const t of ['yes please', 'how much is it?', 'is this a bot?', 'can I come next week'])
+    assert.ok(!detectIntent(t).notInterested, t);
+  assert.ok(!detectIntent('not interested, too expensive').notInterested); // price is answered first
+});
+
+test('not interested: Hassan thanks them, sends the free guide once, and stops follow-ups', async () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const file = path.join(os.tmpdir(), 'guide-test.pdf'); fs.writeFileSync(file, '%PDF-1.4');
+  const s = setup();
+  const cfgGuide = { enabled: true, url: 'https://example.com/free-guide.pdf', file, filename: 'PP-10-Minute-Mobility-Routine.pdf', caption: '10-minute daily mobility routine' };
+  const { createAgent } = require('./agent');
+  const agent = createAgent({ cfg: { ...cfg(), freeGuide: cfgGuide }, store: s.store, wa: s.wa, calendar: fakeCalendar([], true), brain: scriptedBrain([]), now: s.now, alert: async () => {}, log: { error() {}, log() {} } });
+  await agent.handleInbound({ id: 'n1', from: '923352266868', at: s.now(), type: 'text', text: "Sorry I'm not interested", profileName: 'Abdul Ahad Khan' });
+  await agent.respond('923352266868');
+  const docs = s.wa.sent.filter(m => m.document);
+  assert.strictEqual(docs.length, 1);
+  assert.strictEqual(docs[0].filename, 'PP-10-Minute-Mobility-Routine.pdf');
+  const text = s.wa.sent.find(m => m.body && /free 10-minute mobility routine/.test(m.body));
+  assert.ok(text, 'sent the friendly line');
+  assert.doesNotMatch(text.body, /pressure|book|PKR|price/i);
+  const lead = await s.store.getLead('923352266868');
+  assert.strictEqual(lead.stage, 'lost');
+  assert.ok(lead.guideSentAt);
+  // says it again: no second guide
+  await agent.handleInbound({ id: 'n2', from: '923352266868', at: s.now(), type: 'text', text: 'no thanks', profileName: 'Abdul Ahad Khan' });
+  await agent.respond('923352266868');
+  assert.strictEqual(s.wa.sent.filter(m => m.document).length, 1);
+});
+
+test('not interested: with no guide file, Hassan still replies kindly and stops', async () => {
+  const s = setup();
+  const { createAgent } = require('./agent');
+  const agent = createAgent({ cfg: { ...cfg(), freeGuide: { enabled: true, url: 'https://x/free-guide.pdf', file: '/nope/missing.pdf', filename: 'g.pdf' } }, store: s.store, wa: s.wa, calendar: fakeCalendar([], true), brain: scriptedBrain([]), now: s.now, alert: async () => {}, log: { error() {}, log() {} } });
+  await agent.handleInbound({ id: 'n3', from: '923001112233', at: s.now(), type: 'text', text: 'not interested' });
+  await agent.respond('923001112233');
+  assert.strictEqual(s.wa.sent.filter(m => m.document).length, 0);
+  assert.strictEqual((await s.store.getLead('923001112233')).stage, 'lost');
 });

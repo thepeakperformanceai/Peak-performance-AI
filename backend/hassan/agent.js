@@ -12,6 +12,9 @@ const HOLDING = {
   error: 'Thanks for your message! Someone from the team will reply to you shortly.'
 };
 const BOT_REPLY = "Yes, I'm Hassan, Peak Performance's AI assistant. Happy to help you, or Faraz can message you himself. Which would you prefer?";
+// Said they're not interested: thank them, give the free guide, no pitch.
+const NOT_INTERESTED_REPLY = (name) => `No problem at all${name ? `, ${name}` : ''}, thanks for letting me know. Here's a free 10-minute mobility routine our physios put together. You can do it at home, no equipment needed.`;
+const NOT_INTERESTED_AGAIN = 'No problem at all. Take care!';
 const NON_TEXT_REPLY = 'Sorry, I can only read typed messages here. Could you type your question for me?';
 
 // Used when the lead pushes back on price and the AI can't produce a safe reply.
@@ -241,6 +244,32 @@ const createAgent = (deps) => {
     if (intent.botCheck) {
       await sendText(lead, BOT_REPLY);
       return { lead: await store.saveLead(lead), action: 'bot_check' };
+    }
+
+    // Not interested: a short, kind reply plus the free mobility guide. No pitch, no more follow-ups.
+    if (intent.notInterested) {
+      lead.stage = 'lost';
+      const g = cfg.freeGuide || {};
+      const guideReady = g.enabled && g.url && (process.env.HASSAN_FREE_GUIDE_URL || !g.file || require('fs').existsSync(g.file));
+      if (lead.guideSentAt || !guideReady) {
+        if (!guideReady && !lead.guideSentAt) log.error('[hassan] free guide not set up, so it was not sent');
+        await sendText(lead, NOT_INTERESTED_AGAIN);
+        return { lead: await store.saveLead(lead), action: 'not_interested' };
+      }
+      const ok = await sendText(lead, NOT_INTERESTED_REPLY(firstName(lead)));
+      if (ok) {
+        try {
+          const waId = await wa.sendDocument(cfg, lead.phone, g.url, g.filename, g.caption);
+          record(lead, 'hassan', `[Free guide] ${g.filename}`, { waId, kind: 'document' });
+          lead.guideSentAt = now();
+          lead.lastOutboundAt = now();
+        } catch (e) {
+          const why = e.response?.data?.error?.message || e.message;
+          log.error('[hassan] free guide failed:', why);
+          record(lead, 'system', `Free guide not sent: ${why}`, { kind: 'note', failed: true });
+        }
+      }
+      return { lead: await store.saveLead(lead), action: 'not_interested' };
     }
 
     // Pain or injury: noted, and we steer them to a physio assessment (no handoff).
@@ -549,4 +578,4 @@ const normalizePhone = (raw) => {
   return d.length >= 10 && d.length <= 15 ? d : null;
 };
 
-module.exports = { createAgent, normalizePhone, HOLDING, BOT_REPLY, NON_TEXT_REPLY, physioReferral, fixedPriceReply };
+module.exports = { createAgent, normalizePhone, HOLDING, BOT_REPLY, NON_TEXT_REPLY, NOT_INTERESTED_REPLY, physioReferral, fixedPriceReply };

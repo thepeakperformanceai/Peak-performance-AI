@@ -17,12 +17,16 @@ const FARAZ = /\b(partnership|collab\w*|sponsor\w*|refund|complain\w*|complaint|
 // "Am I talking to a bot?" — answered honestly, without a handoff.
 const BOT_CHECK = /\b(are you (a )?(bot|robot|real|human|ai)|is this (a )?(bot|robot|real person|human|ai)|bot ho|real (person|insaan)|insaan ho|machine ho|automated)\b/i;
 
+// Not interested / not now: Hassan sends the free guide and stops following up.
+const NOT_INTERESTED = /\b(not interested|no interest|not intrested|no thanks?|no thank you|nah thanks|not now|not right now|maybe later|some other time|not at the moment|don'?t need (it|this|that)|do not need|no need|not looking|not for me|stop (messaging|texting|sending)|unsubscribe|remove me|dont message|don'?t message|interest nahi|interested nahi|intrested nahi|nahi chahiye|nahin chahiye|zaroorat nahi|zarurat nahi|abhi nahi|phir kabhi|rehne do|rehnay do|mat bhejo)\b/i;
+
 const detectIntent = (text = '') => {
   if (FARAZ.test(text)) return { handoff: 'faraz', reason: 'Partnership, complaint or asked for a person' };
   const out = {};
   if (PRICE.test(text)) out.pricePushback = true;
   if (MEDICAL.test(text)) out.medical = true;
-  if (!out.pricePushback && !out.medical && BOT_CHECK.test(text)) out.botCheck = true;
+  if (!out.pricePushback && !out.medical && NOT_INTERESTED.test(text)) out.notInterested = true;
+  if (!out.pricePushback && !out.medical && !out.notInterested && BOT_CHECK.test(text)) out.botCheck = true;
   return out;
 };
 

@@ -61,6 +61,16 @@ const config = () => ({
     formText: process.env.HASSAN_TPL_FORM_TEXT || ''
   },
 
+  // Free guide sent to people who say they're not interested.
+  freeGuide: {
+    enabled: bool(process.env.HASSAN_FREE_GUIDE, true),
+    // Public link Meta downloads the PDF from. Default: served by this backend.
+    url: process.env.HASSAN_FREE_GUIDE_URL || `${String(process.env.HASSAN_PUBLIC_URL || 'https://peakaiperformance.com').replace(/\/$/, '')}/api/whatsapp/webhook/free-guide.pdf`,
+    file: process.env.HASSAN_FREE_GUIDE_FILE || require('path').join(__dirname, '..', 'assets', 'guides', 'PP-10-Minute-Mobility-Routine.pdf'),
+    filename: process.env.HASSAN_FREE_GUIDE_FILENAME || 'PP-10-Minute-Mobility-Routine.pdf',
+    caption: process.env.HASSAN_FREE_GUIDE_CAPTION || '10-minute daily mobility routine'
+  },
+
   // Meta lead forms: Hassan messages everyone who fills one.
   leadForms: {
     enabled: bool(process.env.HASSAN_FORM_LEADS, true),

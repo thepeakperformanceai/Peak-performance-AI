@@ -104,6 +104,15 @@ webhookRouter.get('/status', (req, res) => {
   });
 });
 
+// The free guide PDF Hassan sends to people who aren't interested (Meta downloads it from here).
+webhookRouter.get('/free-guide.pdf', (req, res) => {
+  const g = config().freeGuide || {};
+  if (!g.file || !require('fs').existsSync(g.file)) return res.sendStatus(404);
+  res.type('application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${g.filename}"`);
+  res.sendFile(require('path').resolve(g.file));
+});
+
 // Check lead forms right now: /form-sync?key=…  (optional &hours=48 to look further back)
 webhookRouter.get('/form-sync', async (req, res) => {
   if (!keyOk(req)) return res.sendStatus(403);

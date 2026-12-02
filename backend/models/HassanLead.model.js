@@ -28,6 +28,9 @@ const leadSchema = new mongoose.Schema({
   formLeadIds: { type: [String], default: [], index: true },
   formAnswers: { type: [{ question: String, answer: String, _id: false }], default: [] },
 
+  // Said not interested: Hassan sent the free guide
+  guideSentAt: Date,
+
   paused: { type: Boolean, default: false },  // Hassan stays quiet; a person replies
   handoffTo: String,                          // faraz | physio
   handoffReason: String,

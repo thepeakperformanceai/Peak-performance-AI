@@ -29,6 +29,15 @@ const sendTemplate = async (cfg, to, name, params = []) => {
   return res.data?.messages?.[0]?.id || null;
 };
 
+// Send a document (e.g. a PDF) that Meta downloads from a public https link.
+const sendDocument = async (cfg, to, link, filename, caption = '') => {
+  const res = await api(cfg).post('/messages', {
+    messaging_product: 'whatsapp', recipient_type: 'individual', to,
+    type: 'document', document: { link, filename, ...(caption ? { caption } : {}) }
+  });
+  return res.data?.messages?.[0]?.id || null;
+};
+
 const markRead = async (cfg, messageId) => {
   try {
     await api(cfg).post('/messages', { messaging_product: 'whatsapp', status: 'read', message_id: messageId });
@@ -75,4 +84,4 @@ const parseWebhook = (body) => {
   return out;
 };
 
-module.exports = { sendText, sendTemplate, markRead, validSignature, parseWebhook };
+module.exports = { sendText, sendTemplate, sendDocument, markRead, validSignature, parseWebhook };
