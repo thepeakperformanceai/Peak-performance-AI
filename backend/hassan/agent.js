@@ -1,5 +1,5 @@
 // Hassan's decision loop: one inbound WhatsApp message in, at most one reply out.
-const { detectIntent, checkReply, checkMedicalReply, checkFixedPriceReply, serviceWindowOpen, adWindowOpen, HOUR } = require('./rules');
+const { parseProfile, detectIntent, checkReply, checkMedicalReply, checkFixedPriceReply, serviceWindowOpen, adWindowOpen, HOUR } = require('./rules');
 const { slotsToOffer, freeSlots, parseSlotId, label } = require('./slots');
 const { pkr } = require('./playbook');
 
@@ -15,6 +15,10 @@ const BOT_REPLY = "Yes, I'm Hassan, Peak Performance's AI assistant. Happy to he
 // Said they're not interested: thank them, give the free guide, no pitch.
 const NOT_INTERESTED_REPLY = (name) => `No problem at all${name ? `, ${name}` : ''}, thanks for letting me know. Here's a free 10-minute mobility routine our physios put together. You can do it at home, no equipment needed.`;
 const NOT_INTERESTED_AGAIN = 'No problem at all. Take care!';
+// Profile details we collect after booking, so the client's profile is ready when they arrive.
+const PROFILE_ASK = 'To set up your profile before you arrive, could you send your height, weight and email address?';
+const profileMissing = (p = {}) => [!p.heightCm && 'height', !p.weightKg && 'weight', !p.email && 'email address'].filter(Boolean);
+const joinList = (xs) => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 const NON_TEXT_REPLY = 'Sorry, I can only read typed messages here. Could you type your question for me?';
 
 // Used when the lead pushes back on price and the AI can't produce a safe reply.
@@ -255,6 +259,25 @@ const createAgent = (deps) => {
       return { lead: await store.saveLead(lead), action: 'bot_check' };
     }
 
+    // Booked and we asked for profile details: save whatever they sent, ask only for what's missing.
+    if (lead.stage === 'booked' && lead.profile?.askedAt && !lead.profile?.completedAt) {
+      const got = parseProfile(text);
+      if (got.heightCm || got.weightKg || got.email) {
+        lead.profile = { ...lead.profile, ...got };
+        const missing = profileMissing(lead.profile);
+        if (missing.length) {
+          await sendText(lead, `Thanks! Could you also send your ${joinList(missing)}?`);
+        } else {
+          lead.profile.completedAt = now();
+          await sendText(lead, `Perfect, thanks${firstName(lead) ? ` ${firstName(lead)}` : ''}! Your profile is ready for your assessment. See you then!`);
+          const p = lead.profile;
+          await alert(`Profile details: ${lead.fullName || lead.name || lead.phone}`,
+            `Full name: ${lead.fullName || lead.name || '-'}\nHeight: ${p.heightCm} cm\nWeight: ${p.weightKg} kg\nEmail: ${p.email}\nPhone: +${lead.phone}\n\nSet up their profile before they arrive.`);
+        }
+        return { lead: await store.saveLead(lead), action: 'profile' };
+      }
+    }
+
     // Not interested: a short, kind reply plus the free mobility guide. No pitch, no more follow-ups.
     if (intent.notInterested && lead.stage === 'booked') {
       await handOff(lead, 'faraz', 'Booked client said they are not interested: may want to cancel', 'No problem. Faraz will message you shortly about your booking.');
@@ -361,6 +384,10 @@ const createAgent = (deps) => {
         lead.service = r.serviceKey;
         if (!lead.name) lead.name = decision.book.fullName.split(/\s+/)[0];
         await sendText(lead, confirmation(firstName(lead), r.slot, r.service));
+        if (cfg.profileIntake !== false && profileMissing(lead.profile).length) {
+          await sendText(lead, PROFILE_ASK);
+          lead.profile = { ...(lead.profile || {}), askedAt: now() };
+        }
         await alert(`New booking: ${lead.fullName}, ${r.slot.label}`,
           `${r.service.label} (${pkr(r.service.price)})\n${r.slot.label} at ${r.slot.location}\nPhone: +${lead.phone}\nBooked by Hassan.`);
         return { lead: await store.saveLead(lead), action: 'booked', booking: r.booking };
@@ -456,7 +483,8 @@ const createAgent = (deps) => {
       const text = due.key === 'two_hours'
         ? `Hi ${n || 'there'}, just a reminder that we'll see you today at ${time} at ${b.location}. Wear sportswear and trainers, and reply here if you're running late.`
         : `Hi ${n || 'there'}, a quick reminder about your ${service.label} ${sameDay ? 'today' : 'tomorrow'} at ${time} at ${b.location}. Reply here if you need to change the time.`;
-      ok = await sendText(lead, text);
+      const ask = lead.profile?.askedAt && !lead.profile?.completedAt && due.key === 'day_before' ? ` And if you haven't yet, please send your ${joinList(profileMissing(lead.profile))} so we can set up your profile.` : '';
+      ok = await sendText(lead, text + ask);
     } else {
       ok = await sendTemplate(lead, cfg.whatsapp.templates.reminder, [n || 'there', when], `Reminder for ${when} (template)`);
     }

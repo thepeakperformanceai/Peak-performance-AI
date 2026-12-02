@@ -194,7 +194,7 @@ const summary = (lead, now) => {
     name: lead.fullName || lead.name || lead.profileName || null,
     stage: lead.stage, service: lead.service, paused: lead.paused,
     handoffTo: lead.handoffTo, handoffReason: lead.handoffReason,
-    fromAd: lead.fromAd, fromForm: !!lead.fromForm, formAnswers: lead.formAnswers || [], mentionedPain: !!lead.mentionedPain,
+    fromAd: lead.fromAd, fromForm: !!lead.fromForm, formAnswers: lead.formAnswers || [], profile: lead.profile || null, mentionedPain: !!lead.mentionedPain,
     canReply: serviceWindowOpen(lead, now),
     adWindowOpen: adWindowOpen(lead, now, cfg),
     lastMessage: last ? { by: last.by, text: last.text, at: last.at } : null,

@@ -229,6 +229,12 @@ function Thread({ phone, onChange }) {
             +{lead.phone}{lead.service ? ` · ${SERVICES[lead.service] || lead.service}` : ''}{lead.fromForm ? ' · filled the lead form' : ''}{lead.fromAd ? ' · from an ad' : ''}{lead.mentionedPain ? ' · mentioned pain or injury' : ''}
             {lead.paused && lead.handoffReason ? ` · ${lead.handoffReason}` : ''}
           </p>
+          {lead.profile && (lead.profile.heightCm || lead.profile.weightKg || lead.profile.email) && (
+            <p className="text-xs text-gray-700 truncate">
+              Profile: {[lead.profile.heightCm && `${lead.profile.heightCm} cm`, lead.profile.weightKg && `${lead.profile.weightKg} kg`, lead.profile.email].filter(Boolean).join(' · ')}
+              {lead.profile.completedAt ? '' : ' (incomplete)'}
+            </p>
+          )}
         </div>
         <button onClick={togglePause}
           className={`flex-shrink-0 px-3 py-1.5 text-xs font-medium rounded-md border ${lead.paused ? 'border-green-200 text-green-700 hover:bg-green-50' : 'border-pp-orangeMid text-pp-orangeDark hover:bg-pp-orangeLite'}`}>

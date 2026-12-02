@@ -31,6 +31,15 @@ const leadSchema = new mongoose.Schema({
   // Said not interested: Hassan sent the free guide
   guideSentAt: Date,
 
+  // Profile details collected after booking
+  profile: {
+    heightCm: Number,
+    weightKg: Number,
+    email: String,
+    askedAt: Date,
+    completedAt: Date
+  },
+
   paused: { type: Boolean, default: false },  // Hassan stays quiet; a person replies
   handoffTo: String,                          // faraz | physio
   handoffReason: String,

@@ -101,4 +101,33 @@ const adWindowOpen = (lead, now, cfg) =>
   !!lead.fromAd && !!lead.adEntryAt &&
   now - new Date(lead.adEntryAt).getTime() < cfg.adFreeWindowHours * HOUR;
 
-module.exports = { detectIntent, checkReply, checkMedicalReply, checkFixedPriceReply, amountsIn, serviceWindowOpen, adWindowOpen, HOUR };
+// Profile details from a free-text reply: height, weight, email.
+// Understands 5'9 / 5 ft 9 / 5.9 ft / 175 cm / 1.75 m, 72 kg / 160 lbs, and bare numbers (140-220 = cm, 35-135 = kg).
+const parseProfile = (text = '') => {
+  let t = ` ${String(text).toLowerCase()} `;
+  const out = {};
+  const em = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  if (em) { out.email = em[0].toLowerCase(); t = t.replace(em[0].toLowerCase(), ' '); }
+  let m;
+  if ((m = t.match(/(\d)\.(\d{1,2})\s*(?:ft|feet|foot)/))) {
+    const cm = Math.round((+m[1] * 12 + +m[2]) * 2.54); if (cm >= 120 && cm <= 230) out.heightCm = cm; t = t.replace(m[0], ' ');
+  } else if ((m = t.match(/(\d)\s*(?:'|’|ft|feet|foot)\s*(1[01](?!\d)|\d(?!\d))?\s*(?:"|”|''|in|inch|inches)?/))) {
+    const cm = Math.round((+m[1] * 12 + (+m[2] || 0)) * 2.54); if (cm >= 120 && cm <= 230) out.heightCm = cm; t = t.replace(m[0], ' ');
+  } else if ((m = t.match(/(\d{3})\s*(?:cm|cms|centimet)/))) {
+    if (+m[1] >= 120 && +m[1] <= 230) out.heightCm = +m[1]; t = t.replace(m[0], ' ');
+  } else if ((m = t.match(/\b(1[.,]\d{1,2})\s*(?:m|meter|metre)s?\b/))) {
+    const cm = Math.round(parseFloat(m[1].replace(',', '.')) * 100); if (cm >= 120 && cm <= 230) out.heightCm = cm; t = t.replace(m[0], ' ');
+  }
+  if ((m = t.match(/(\d{2,3}(?:\.\d)?)\s*(?:kg|kgs|kilo|kilos|kilograms?)\b/))) {
+    const kg = parseFloat(m[1]); if (kg >= 25 && kg <= 250) out.weightKg = kg; t = t.replace(m[0], ' ');
+  } else if ((m = t.match(/(\d{2,3}(?:\.\d)?)\s*(?:lb|lbs|pounds?)\b/))) {
+    const kg = Math.round(parseFloat(m[1]) * 0.4536 * 10) / 10; if (kg >= 25 && kg <= 250) out.weightKg = kg; t = t.replace(m[0], ' ');
+  }
+  for (const n of (t.match(/\b\d{2,3}(?:\.\d)?\b/g) || []).map(Number)) {
+    if (!out.heightCm && n >= 140 && n <= 220) out.heightCm = n;
+    else if (!out.weightKg && n >= 35 && n <= 135) out.weightKg = n;
+  }
+  return out;
+};
+
+module.exports = { parseProfile, detectIntent, checkReply, checkMedicalReply, checkFixedPriceReply, amountsIn, serviceWindowOpen, adWindowOpen, HOUR };

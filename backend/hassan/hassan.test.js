@@ -777,3 +777,29 @@ test('booked the night before: no "day before" reminder, only the on-the-day one
   const last = s.wa.sent[s.wa.sent.length - 1];
   assert.match(last.body, /today at/);
 });
+
+// ── Profile details after booking ───────────────────────────────────────────
+test('parseProfile understands everyday answers', () => {
+  const { parseProfile } = require('./rules');
+  assert.deepStrictEqual(parseProfile("5'9, 72kg, ali@gmail.com"), { email: 'ali@gmail.com', heightCm: 175, weightKg: 72 });
+  assert.deepStrictEqual(parseProfile('175 cm 80'), { heightCm: 175, weightKg: 80 });
+  assert.deepStrictEqual(parseProfile('5.8 ft 70kg'), { heightCm: 173, weightKg: 70 });
+  assert.deepStrictEqual(parseProfile('6ft 95'), { heightCm: 183, weightKg: 95 });
+  assert.deepStrictEqual(parseProfile('see you friday'), {});
+});
+
+test('after booking, Hassan asks for height, weight and email, then emails Faraz the profile', async () => {
+  const slot = allSlots(cfg(), new Date(T0.getTime() + 30 * HOUR)).find(s => s.locationId === 'lab');
+  const h = setup([{ reply: '', service: 'assessment', book: { slotId: slot.id, fullName: 'Ali Khan' } }]);
+  await h.say('book it, Ali Khan');
+  assert.ok(h.wa.sent.some(m => /height, weight and email/.test(m.body || '')), 'asked for profile details');
+  await h.say("I'm 5'9 and 72kg");
+  assert.match(h.wa.sent[h.wa.sent.length - 1].body, /Could you also send your email address\?/);
+  await h.say('ali.khan@gmail.com');
+  assert.match(h.wa.sent[h.wa.sent.length - 1].body, /profile is ready/);
+  const lead = await h.store.getLead('923001234567');
+  assert.deepStrictEqual({ h: lead.profile.heightCm, w: lead.profile.weightKg, e: lead.profile.email }, { h: 175, w: 72, e: 'ali.khan@gmail.com' });
+  assert.ok(lead.profile.completedAt);
+  assert.ok(h.alerts.some(a => /Profile details: Ali Khan/.test(a)));
+  assert.strictEqual(lead.stage, 'booked');
+});
