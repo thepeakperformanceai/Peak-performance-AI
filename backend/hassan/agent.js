@@ -51,6 +51,12 @@ const createAgent = (deps) => {
     lead.messages.push({ by, text, at: now(), ...extra });
   };
 
+  // A booked client stays booked: a chat reply can't move them back to "slot offered".
+  const setStage = (lead, stage) => {
+    if (lead.stage === 'booked' && ['new', 'qualified', 'slot_offered'].includes(stage)) return;
+    lead.stage = stage;
+  };
+
   // Returns true if sent. Free-form text only works inside the 24h window.
   const sendText = async (lead, text, by = 'hassan') => {
     const t = now();
@@ -250,6 +256,10 @@ const createAgent = (deps) => {
     }
 
     // Not interested: a short, kind reply plus the free mobility guide. No pitch, no more follow-ups.
+    if (intent.notInterested && lead.stage === 'booked') {
+      await handOff(lead, 'faraz', 'Booked client said they are not interested: may want to cancel', 'No problem. Faraz will message you shortly about your booking.');
+      return { lead: await store.saveLead(lead), action: 'handoff' };
+    }
     if (intent.notInterested) {
       lead.stage = 'lost';
       const g = cfg.freeGuide || {};
@@ -297,13 +307,13 @@ const createAgent = (deps) => {
     const priceFallback = async (why) => {
       const key = cfg.services[lead.service] ? lead.service : 'assessment';
       const svc = cfg.services[key];
-      lead.stage = 'slot_offered';
+      setStage(lead, 'slot_offered');
       await sendText(lead, fixedPriceReply(svc.label, pkr(svc.price), slots));
       log.error(`[hassan] used the standard fixed-price reply (${why})`);
       return { lead: await store.saveLead(lead), action: 'fixed_price' };
     };
     const physioFallback = async (why) => {
-      lead.stage = 'slot_offered';
+      setStage(lead, 'slot_offered');
       await sendText(lead, physioReferral(pkr(cfg.services.physio.price), slots));
       log.error(`[hassan] used the standard physio reply (${why})`);
       return { lead: await store.saveLead(lead), action: 'physio_referral' };
@@ -340,7 +350,7 @@ const createAgent = (deps) => {
 
     if (decision.book) {
       if (!decision.book.fullName) {
-        lead.stage = 'slot_offered';
+        setStage(lead, 'slot_offered');
         await sendText(lead, 'Great choice! What full name should I put the booking under?');
         return { lead: await store.saveLead(lead), action: 'ask_name' };
       }
@@ -360,14 +370,14 @@ const createAgent = (deps) => {
         return { lead: await store.saveLead(lead), action: 'handoff' };
       }
       const two = (r.free || []).slice(0, 2);
-      lead.stage = 'slot_offered';
+      setStage(lead, 'slot_offered');
       await sendText(lead, two.length === 2
         ? `Sorry, that slot just got taken. I can do ${two[0].label} or ${two[1].label}. Which suits you?`
         : 'Sorry, that slot just got taken. Let me get Faraz to find you a time.');
       return { lead: await store.saveLead(lead), action: 'slot_gone' };
     }
 
-    if (decision.stage) lead.stage = decision.stage;
+    if (decision.stage) setStage(lead, decision.stage);
     await sendText(lead, decision.reply);
     return { lead: await store.saveLead(lead), action: 'replied' };
   });

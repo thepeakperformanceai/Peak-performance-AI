@@ -743,3 +743,24 @@ test('playbook: Hassan never promises to message later, he hands it to the team'
   assert.match(text, /cannot send messages later/);
   assert.match(text, /Asked to be contacted/);
 });
+
+// ── Booked clients stay booked ───────────────────────────────────────────────
+test('a booked client asking a question stays booked (no follow-ups)', async () => {
+  const s = setup([{ reply: 'Yes! The assessment shows your strength, mobility and balance.', stage: 'slot_offered' }]);
+  await s.store.saveLead({ phone: '923212601429', name: 'Badar', fullName: 'Badar Rao', stage: 'booked', messages: [{ by: 'hassan', text: "You're booked", at: s.now() }], followUpsSent: [], paused: false, lastOutboundAt: s.now() });
+  await s.say('So will I know about my body fat and other stuff?', { from: '923212601429' });
+  const lead = await s.store.getLead('923212601429');
+  assert.ok(lead.messages.some(m => m.by === 'hassan' && /strength, mobility/.test(m.text)), 'Hassan answered the question');
+  assert.strictEqual(lead.stage, 'booked');
+  assert.ok(!(await s.store.leadsAwaitingFollowUp()).some(l => l.phone === '923212601429'));
+});
+
+test('a booked client saying not interested goes to Faraz, not the guide', async () => {
+  const s = setup();
+  await s.store.saveLead({ phone: '923212601430', name: 'Sara', stage: 'booked', messages: [{ by: 'hassan', text: "You're booked", at: s.now() }], followUpsSent: [], paused: false, lastOutboundAt: s.now() });
+  await s.say('not interested anymore', { from: '923212601430' });
+  const lead = await s.store.getLead('923212601430');
+  assert.strictEqual(lead.stage, 'handoff');
+  assert.ok(lead.paused);
+  assert.ok(!s.wa.sent.some(m => m.document));
+});
