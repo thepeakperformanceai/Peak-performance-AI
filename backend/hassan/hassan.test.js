@@ -37,6 +37,7 @@ const fakeWa = () => {
   return { sent,
     async sendText(c, to, body) { sent.push({ to, body }); return `out${sent.length}`; },
     async sendTemplate(c, to, name, params) { sent.push({ to, template: name, params }); return `tpl${sent.length}`; },
+    async sendDocument(c, to, link, filename, caption) { sent.push({ to, document: link, filename, caption }); return `doc${sent.length}`; },
     async markRead() {} };
 };
 
@@ -577,4 +578,168 @@ test('webhook messages carry which of our numbers they were sent to', () => {
   const { parseWebhook } = require('./whatsapp');
   const [m] = parseWebhook({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '111' }, messages: [{ id: 'x', from: '923001234567', timestamp: '1700000000', type: 'text', text: { body: 'hi' } }] } }] }] });
   assert.strictEqual(m.to, '111');
+});
+
+// ── Meta lead forms ──────────────────────────────────────────────────────────
+const { parseLead } = require('./leadforms');
+const iqbalRaw = {
+  id: '3720595014774837', created_time: '2026-12-01T13:29:00+0000',
+  field_data: [
+    { name: 'which_area_do_you_live_in?', values: ['DHA'] },
+    { name: 'the_assessment_is_pkr_8,000,_in_person_at_our_dha_lab._does_that_work_for_you?', values: ["yes,_i'd_like_to_book"] },
+    { name: 'when_would_you_like_to_come_in?', values: ['this_week'] },
+    { name: 'full_name', values: ['Iqbal Qadrijfhvw'] },
+    { name: 'whatsapp_number', values: ['+923365695777'] }
+  ]
+};
+
+test('parseLead pulls name, WhatsApp number and readable answers', () => {
+  const f = parseLead(iqbalRaw);
+  assert.strictEqual(f.name, 'Iqbal Qadrijfhvw');
+  assert.strictEqual(f.phone, '+923365695777');
+  assert.deepStrictEqual(f.answers.map(a => a.answer), ['DHA', "Yes, i'd like to book", 'This week']);
+  assert.strictEqual(f.answers[0].question, 'Which area do you live in?');
+});
+
+test('form lead: Hassan sends the opening template, notes the answers and alerts Faraz', async () => {
+  const s = setup();
+  const r = await s.agent.formLead(parseLead(iqbalRaw));
+  assert.strictEqual(r.action, 'messaged');
+  assert.strictEqual(s.wa.sent.length, 1);
+  assert.strictEqual(s.wa.sent[0].to, '923365695777');
+  assert.strictEqual(s.wa.sent[0].template, 'pp_open');
+  assert.deepStrictEqual(s.wa.sent[0].params, ['Iqbal']);
+  const lead = await s.store.getLead('923365695777');
+  assert.strictEqual(lead.fromForm, true);
+  assert.strictEqual(lead.stage, 'qualified');
+  assert.strictEqual(lead.service, 'assessment');
+  assert.ok(lead.messages.some(m => m.by === 'system' && /DHA/.test(m.text)));
+  assert.ok(lead.messages.some(m => m.by === 'hassan' && m.kind === 'template' && /Hi Iqbal/.test(m.text)));
+  assert.match(s.alerts[0], /New form lead: Iqbal/);
+});
+
+test('form lead: the same submission is never messaged twice', async () => {
+  const s = setup();
+  await s.agent.formLead(parseLead(iqbalRaw));
+  const r = await s.agent.formLead(parseLead(iqbalRaw));
+  assert.strictEqual(r.skipped, 'already_seen');
+  assert.strictEqual(s.wa.sent.length, 1);
+});
+
+test('form lead: someone already chatting gets no second opener', async () => {
+  const s = setup([{ reply: 'Hi Ali! Would you like a Full Body Assessment?', stage: 'qualified' }]);
+  await s.say('hi');
+  const before = s.wa.sent.length;
+  const r = await s.agent.formLead({ ...parseLead(iqbalRaw), id: 'x1', phone: '923001234567' });
+  assert.strictEqual(r.action, 'already_in_chat');
+  assert.strictEqual(s.wa.sent.length, before);
+  assert.strictEqual((await s.store.getLead('923001234567')).fromForm, true);
+});
+
+test('form lead: bad number alerts Faraz instead of sending', async () => {
+  const s = setup();
+  const r = await s.agent.formLead({ ...parseLead(iqbalRaw), phone: '123' });
+  assert.strictEqual(r.skipped, 'bad_phone');
+  assert.strictEqual(s.wa.sent.length, 0);
+  assert.match(s.alerts[0], /no usable WhatsApp number/);
+});
+
+test('form lead: if WhatsApp refuses, Faraz is told to message them himself', async () => {
+  const s = setup();
+  s.wa.sendTemplate = async () => { throw new Error('Template name does not exist'); };
+  const r = await s.agent.formLead(parseLead(iqbalRaw));
+  assert.strictEqual(r.action, 'not_sent');
+  assert.match(s.alerts[0], /MESSAGE THEM YOURSELF/);
+});
+
+test('form lead: when they reply, Hassan sees their form answers but not internal notes', async () => {
+  const s = setup([{ reply: 'Great! I have Wed 2 Dec, 6pm or 6:30pm. Which suits you?', stage: 'slot_offered' }]);
+  await s.agent.formLead(parseLead(iqbalRaw));
+  await s.agent.handleInbound({ id: 'r1', from: '923365695777', at: s.now(), type: 'text', text: 'yes please' });
+  const { buildUserPrompt } = require('./brain');
+  const input = s.brain.calls[0];
+  assert.ok(input.lead.fromForm);
+  assert.deepStrictEqual(input.lead.formAnswers.map(a => a.answer), ['DHA', "Yes, i'd like to book", 'This week']);
+  const prompt = buildUserPrompt({ ...input, slots: [] });
+  assert.match(prompt, /THEIR FORM ANSWERS/);
+  assert.match(prompt, /This week/);
+  assert.doesNotMatch(prompt, /HASSAN: Filled the lead form/);
+});
+
+test('form lead: someone the team already started a chat with gets no second opener', async () => {
+  const s = setup();
+  await s.agent.staffStart('+923365695777', 'Iqbal');
+  const r = await s.agent.formLead(parseLead(iqbalRaw));
+  assert.strictEqual(r.action, 'already_in_chat');
+  assert.strictEqual(s.wa.sent.length, 1);
+});
+
+// ── Not interested: free guide ───────────────────────────────────────────────
+
+
+test('not interested: spots English and Roman Urdu, but not other messages', () => {
+  for (const t of ["Sorry I'm not interested", 'no thanks', 'not right now', 'maybe later', 'abhi nahi', 'mujhe nahi chahiye', 'interested nahi hoon'])
+    assert.ok(detectIntent(t).notInterested, t);
+  for (const t of ['yes please', 'how much is it?', 'is this a bot?', 'can I come next week'])
+    assert.ok(!detectIntent(t).notInterested, t);
+  assert.ok(!detectIntent('not interested, too expensive').notInterested); // price is answered first
+});
+
+test('not interested: Hassan thanks them, sends the free guide once, and stops follow-ups', async () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const file = path.join(os.tmpdir(), 'guide-test.pdf'); fs.writeFileSync(file, '%PDF-1.4');
+  const s = setup();
+  const cfgGuide = { enabled: true, url: 'https://example.com/free-guide.pdf', file, filename: 'Peak Performance Mobility Guide.pdf', caption: '10-minute daily mobility routine' };
+  const { createAgent } = require('./agent');
+  const agent = createAgent({ cfg: { ...cfg(), freeGuide: cfgGuide }, store: s.store, wa: s.wa, calendar: fakeCalendar([], true), brain: scriptedBrain([]), now: s.now, alert: async () => {}, log: { error() {}, log() {} } });
+  await agent.handleInbound({ id: 'n1', from: '923352266868', at: s.now(), type: 'text', text: "Sorry I'm not interested", profileName: 'Abdul Ahad Khan' });
+  await agent.respond('923352266868');
+  const docs = s.wa.sent.filter(m => m.document);
+  assert.strictEqual(docs.length, 1);
+  assert.strictEqual(docs[0].filename, 'Peak Performance Mobility Guide.pdf');
+  const text = s.wa.sent.find(m => m.body && /free 10-minute mobility routine/.test(m.body));
+  assert.ok(text, 'sent the friendly line');
+  assert.doesNotMatch(text.body, /pressure|book|PKR|price/i);
+  const lead = await s.store.getLead('923352266868');
+  assert.strictEqual(lead.stage, 'lost');
+  assert.ok(lead.guideSentAt);
+  // says it again: no second guide
+  await agent.handleInbound({ id: 'n2', from: '923352266868', at: s.now(), type: 'text', text: 'no thanks', profileName: 'Abdul Ahad Khan' });
+  await agent.respond('923352266868');
+  assert.strictEqual(s.wa.sent.filter(m => m.document).length, 1);
+});
+
+test('not interested: with no guide file, Hassan still replies kindly and stops', async () => {
+  const s = setup();
+  const { createAgent } = require('./agent');
+  const agent = createAgent({ cfg: { ...cfg(), freeGuide: { enabled: true, url: 'https://x/free-guide.pdf', file: '/nope/missing.pdf', filename: 'g.pdf' } }, store: s.store, wa: s.wa, calendar: fakeCalendar([], true), brain: scriptedBrain([]), now: s.now, alert: async () => {}, log: { error() {}, log() {} } });
+  await agent.handleInbound({ id: 'n3', from: '923001112233', at: s.now(), type: 'text', text: 'not interested' });
+  await agent.respond('923001112233');
+  assert.strictEqual(s.wa.sent.filter(m => m.document).length, 0);
+  assert.strictEqual((await s.store.getLead('923001112233')).stage, 'lost');
+});
+
+// ── Reactions and callback requests ─────────────────────────────────────────
+test('a reaction (👍) gets no reply', async () => {
+  const s = setup([{ reply: 'Hi! Would you like a Full Body Assessment this week?', stage: 'qualified' }]);
+  await s.say('hi');
+  const before = s.wa.sent.length;
+  await s.agent.handleInbound({ id: 'r1', from: '923001234567', at: s.now(), type: 'reaction', text: 'Reacted 👍' });
+  const r = await s.agent.respond('923001234567');
+  assert.strictEqual(r.skipped, 'reaction_only');
+  assert.strictEqual(s.wa.sent.length, before);
+});
+
+test('webhook: reactions come through with their emoji', () => {
+  const { parseWebhook } = require('./whatsapp');
+  const [m] = parseWebhook({ entry: [{ changes: [{ value: { metadata: { phone_number_id: 'p' }, messages: [{ id: 'x', from: '923001234567', timestamp: '1796000000', type: 'reaction', reaction: { emoji: '👍', message_id: 'y' } }] } }] }] });
+  assert.strictEqual(m.type, 'reaction');
+  assert.strictEqual(m.text, 'Reacted 👍');
+});
+
+test('playbook: Hassan never promises to message later, he hands it to the team', () => {
+  const { buildSystemPrompt } = require('./playbook');
+  const text = buildSystemPrompt(cfg());
+  assert.match(text, /cannot send messages later/);
+  assert.match(text, /Asked to be contacted/);
 });

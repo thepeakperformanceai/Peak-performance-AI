@@ -12,6 +12,9 @@ const HOLDING = {
   error: 'Thanks for your message! Someone from the team will reply to you shortly.'
 };
 const BOT_REPLY = "Yes, I'm Hassan, Peak Performance's AI assistant. Happy to help you, or Faraz can message you himself. Which would you prefer?";
+// Said they're not interested: thank them, give the free guide, no pitch.
+const NOT_INTERESTED_REPLY = (name) => `No problem at all${name ? `, ${name}` : ''}, thanks for letting me know. Here's a free 10-minute mobility routine our physios put together. You can do it at home, no equipment needed.`;
+const NOT_INTERESTED_AGAIN = 'No problem at all. Take care!';
 const NON_TEXT_REPLY = 'Sorry, I can only read typed messages here. Could you type your question for me?';
 
 // Used when the lead pushes back on price and the AI can't produce a safe reply.
@@ -215,7 +218,10 @@ const createAgent = (deps) => {
       else break;
     }
     if (!pending.length) return { skipped: 'already_answered' };
-    const texts = pending.filter(m => TEXT_KINDS.has(m.kind || 'text')).map(m => m.text);
+    // A 👍 or other emoji reaction needs no reply.
+    const needsReply = pending.filter(m => (m.kind || 'text') !== 'reaction');
+    if (!needsReply.length) return { skipped: 'reaction_only' };
+    const texts = needsReply.filter(m => TEXT_KINDS.has(m.kind || 'text')).map(m => m.text);
     const text = texts.length ? texts.join('\n') : null;
 
     // A person is handling this chat: stay quiet, nudge them.
@@ -241,6 +247,32 @@ const createAgent = (deps) => {
     if (intent.botCheck) {
       await sendText(lead, BOT_REPLY);
       return { lead: await store.saveLead(lead), action: 'bot_check' };
+    }
+
+    // Not interested: a short, kind reply plus the free mobility guide. No pitch, no more follow-ups.
+    if (intent.notInterested) {
+      lead.stage = 'lost';
+      const g = cfg.freeGuide || {};
+      const guideReady = g.enabled && g.url && (process.env.HASSAN_FREE_GUIDE_URL || !g.file || require('fs').existsSync(g.file));
+      if (lead.guideSentAt || !guideReady) {
+        if (!guideReady && !lead.guideSentAt) log.error('[hassan] free guide not set up, so it was not sent');
+        await sendText(lead, NOT_INTERESTED_AGAIN);
+        return { lead: await store.saveLead(lead), action: 'not_interested' };
+      }
+      const ok = await sendText(lead, NOT_INTERESTED_REPLY(firstName(lead)));
+      if (ok) {
+        try {
+          const waId = await wa.sendDocument(cfg, lead.phone, g.url, g.filename, g.caption);
+          record(lead, 'hassan', `[Free guide] ${g.filename}`, { waId, kind: 'document' });
+          lead.guideSentAt = now();
+          lead.lastOutboundAt = now();
+        } catch (e) {
+          const why = e.response?.data?.error?.message || e.message;
+          log.error('[hassan] free guide failed:', why);
+          record(lead, 'system', `Free guide not sent: ${why}`, { kind: 'note', failed: true });
+        }
+      }
+      return { lead: await store.saveLead(lead), action: 'not_interested' };
     }
 
     // Pain or injury: noted, and we steer them to a physio assessment (no handoff).
@@ -466,6 +498,68 @@ const createAgent = (deps) => {
     });
   };
 
+  // ── Meta lead form: someone filled the form, so Hassan messages them first ──
+  // f = { id, createdAt, name, phone, answers: [{question, answer}] }
+  const formLead = async (f) => {
+    const phone = normalizePhone(f.phone);
+    const answersText = (f.answers || []).map(a => `${a.question} ${a.answer}`).join('\n');
+    if (!phone) {
+      await alert(`Form lead with no usable WhatsApp number: ${f.name || 'unknown'}`,
+        `${f.name || 'Someone'} filled the lead form but the number "${f.phone || ''}" isn't a valid WhatsApp number, so Hassan couldn't message them.\n\n${answersText}`);
+      return { skipped: 'bad_phone' };
+    }
+    return serial(phone, async () => {
+      let lead = await store.getLead(phone);
+      if (lead && (lead.formLeadIds || []).includes(f.id)) return { skipped: 'already_seen' };
+      if (!lead) lead = { phone, stage: 'new', messages: [], followUpsSent: [], paused: false };
+
+      lead.fromForm = true;
+      lead.formAt = f.createdAt || now();
+      lead.formLeadIds = [...(lead.formLeadIds || []), f.id];
+      lead.formAnswers = f.answers || [];
+      if (f.name && !lead.name) lead.name = f.name.trim();
+      if (!lead.service) lead.service = 'assessment';
+      if (lead.stage === 'new') lead.stage = 'qualified';
+      record(lead, 'system', `Filled the lead form. ${(f.answers || []).map(a => `${a.question} ${a.answer}`).join(' · ')}`, { kind: 'note' });
+
+      const who = `${f.name || 'Someone'} (+${phone})`;
+      // Already chatting, booked, with a person, or messaged by us in the last 2 days: no second opener.
+      const recentlyMessaged = lead.lastOutboundAt && now() - new Date(lead.lastOutboundAt) < 48 * HOUR;
+      if (lead.messages.some(m => m.by === 'lead') || lead.paused || lead.stage === 'booked' || recentlyMessaged) {
+        const saved = await store.saveLead(lead);
+        await alert(`Form lead already in a chat: ${f.name || phone}`, `${who} filled the lead form. They're already in a WhatsApp chat (or were messaged recently), so Hassan didn't send another opener.\n\n${answersText}`);
+        return { lead: saved, action: 'already_in_chat' };
+      }
+
+      const first = String(f.name || lead.name || '').trim().split(/\s+/)[0] || 'there';
+      const useForm = !!cfg.whatsapp.templates.form;
+      const tpl = useForm ? cfg.whatsapp.templates.form : cfg.whatsapp.templates.open;
+      const text = String((useForm && cfg.whatsapp.formText) || cfg.whatsapp.openText || '').replace('{{1}}', first);
+      let sent = false; let why = '';
+      if (!tpl) why = 'no opening template is set up';
+      else {
+        try {
+          const waId = await wa.sendTemplate(cfg, phone, tpl, [first]);
+          record(lead, 'hassan', text, { waId, kind: 'template' });
+          lead.lastOutboundAt = now();
+          await store.bumpStat(monthKey(now()), 'templatesSent');
+          sent = true;
+        } catch (e) {
+          why = e.response?.data?.error?.message || e.message;
+          log.error('[hassan] form lead template failed:', why);
+          record(lead, 'system', `Opening message not sent: ${why}`, { kind: 'note', failed: true });
+        }
+      }
+      const saved = await store.saveLead(lead);
+      if (sent) {
+        await alert(`New form lead: ${f.name || phone}. Hassan messaged them`, `${who} filled the lead form and Hassan has sent them a WhatsApp. He'll take over when they reply.\n\n${answersText}`);
+      } else {
+        await alert(`New form lead: ${f.name || phone}. MESSAGE THEM YOURSELF`, `${who} filled the lead form but Hassan couldn't message them (${why}). Please message them on WhatsApp.\n\n${answersText}`);
+      }
+      return { lead: saved, action: sent ? 'messaged' : 'not_sent', why };
+    });
+  };
+
   const setPaused = (phone, paused) => serial(phone, async () => {
     const lead = await store.getLead(phone);
     if (!lead) throw Object.assign(new Error('Lead not found'), { statusCode: 404 });
@@ -475,7 +569,7 @@ const createAgent = (deps) => {
     return store.saveLead(lead);
   });
 
-  return { handleInbound, respond, runScheduled, staffReply, staffStart, setPaused, followUpLead };
+  return { handleInbound, respond, runScheduled, staffReply, staffStart, formLead, setPaused, followUpLead };
 };
 
 // 0300 1234567 / +92 300 1234567 / 923001234567 -> 923001234567
@@ -487,4 +581,4 @@ const normalizePhone = (raw) => {
   return d.length >= 10 && d.length <= 15 ? d : null;
 };
 
-module.exports = { createAgent, normalizePhone, HOLDING, BOT_REPLY, NON_TEXT_REPLY, physioReferral, fixedPriceReply };
+module.exports = { createAgent, normalizePhone, HOLDING, BOT_REPLY, NON_TEXT_REPLY, NOT_INTERESTED_REPLY, physioReferral, fixedPriceReply };

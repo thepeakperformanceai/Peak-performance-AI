@@ -6,7 +6,8 @@ const { label } = require('./slots');
 const HISTORY_LIMIT = 20;
 
 const buildUserPrompt = ({ lead, messages, slots, now, feedback, medical, priceFixed }) => {
-  const history = messages.slice(-HISTORY_LIMIT).map(m => {
+  // Internal notes (e.g. "Hassan paused by the team") are not part of the chat.
+  const history = messages.filter(m => m.by !== 'system').slice(-HISTORY_LIMIT).map(m => {
     const who = m.by === 'lead' ? 'LEAD' : m.by === 'staff' ? 'TEAM (Faraz)' : 'HASSAN';
     return `${who}: ${m.text}`;
   }).join('\n');
@@ -25,7 +26,10 @@ const buildUserPrompt = ({ lead, messages, slots, now, feedback, medical, priceF
 
   return [
     `NOW (Karachi): ${label(now)}`,
-    `LEAD: name=${lead.name || 'unknown'}, stage=${lead.stage}, service=${lead.service || 'unknown'}, came from ${lead.fromAd ? 'a Meta ad' : 'a direct message'}`,
+    `LEAD: name=${lead.name || 'unknown'}, stage=${lead.stage}, service=${lead.service || 'unknown'}, came from ${lead.fromForm ? 'our Meta lead form (they asked to be contacted)' : lead.fromAd ? 'a Meta ad' : 'a direct message'}`,
+    lead.fromForm && (lead.formAnswers || []).length
+      ? `THEIR FORM ANSWERS (already answered, don't ask these again; if they said they want to book, go straight to offering slots that match when they want to come in):\n${lead.formAnswers.map(a => `- ${a.question} ${a.answer}`).join('\n')}`
+      : '',
     '',
     'AVAILABLE SLOTS (every free 30-minute slot for the next week; book using the id in [brackets]):',
     slotLines,

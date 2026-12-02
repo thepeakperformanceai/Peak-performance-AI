@@ -53,8 +53,34 @@ const config = () => ({
       day3: process.env.HASSAN_TPL_DAY3 || '',
       day7: process.env.HASSAN_TPL_DAY7 || '',
       reminder: process.env.HASSAN_TPL_REMINDER || '',
-      open: process.env.HASSAN_TPL_OPEN || 'pp_open'
-    }
+      open: process.env.HASSAN_TPL_OPEN || 'pp_open',
+      // Sent to people who fill a Meta lead form. Falls back to the opening template.
+      form: process.env.HASSAN_TPL_FORM || ''
+    },
+    // What the form template says ({{1}} = first name). Only used if HASSAN_TPL_FORM is set.
+    formText: process.env.HASSAN_TPL_FORM_TEXT || ''
+  },
+
+  // Free guide sent to people who say they're not interested.
+  freeGuide: {
+    enabled: bool(process.env.HASSAN_FREE_GUIDE, true),
+    // Public link Meta downloads the PDF from. Default: served by this backend.
+    url: process.env.HASSAN_FREE_GUIDE_URL || `${String(process.env.HASSAN_PUBLIC_URL || 'https://backend.peakaiperformance.com').replace(/\/$/, '')}/api/whatsapp/webhook/free-guide.pdf`,
+    file: process.env.HASSAN_FREE_GUIDE_FILE || require('path').join(__dirname, '..', 'assets', 'guides', 'Peak-Performance-Mobility-Guide.pdf'),
+    filename: process.env.HASSAN_FREE_GUIDE_FILENAME || 'Peak Performance Mobility Guide.pdf',
+    caption: process.env.HASSAN_FREE_GUIDE_CAPTION || 'Peak Performance Mobility Guide'
+  },
+
+  // Meta lead forms: Hassan messages everyone who fills one.
+  leadForms: {
+    enabled: bool(process.env.HASSAN_FORM_LEADS, true),
+    token: process.env.META_LEADS_TOKEN || '',
+    pageId: process.env.META_PAGE_ID || '',
+    // Optional: only these forms (comma-separated IDs). Empty = every active form on the Page.
+    formIds: String(process.env.META_LEAD_FORM_IDS || '').split(',').map(s => s.trim()).filter(Boolean),
+    pollMinutes: num(process.env.HASSAN_FORM_POLL_MINUTES, 2),
+    // How far back to look for submissions Hassan hasn't messaged yet.
+    lookbackHours: num(process.env.HASSAN_FORM_LOOKBACK_HOURS, 24)
   },
 
   gemini: {

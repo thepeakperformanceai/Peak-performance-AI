@@ -143,6 +143,7 @@ function Chats() {
               </div>
               <div className="flex items-center gap-1.5 mt-1">
                 <StageBadge stage={l.stage} />
+                {l.fromForm && <span className="text-[10px] text-pp-orangeDark">Form</span>}
                 {l.fromAd && <span className="text-[10px] text-gray-400">Ad</span>}
                 {l.mentionedPain && <span className="text-[10px] text-red-600">Pain / injury</span>}
                 {l.paused && <span className="text-[10px] text-pp-orangeDark">Hassan paused</span>}
@@ -225,7 +226,7 @@ function Thread({ phone, onChange }) {
             <StageBadge stage={lead.stage} />
           </div>
           <p className="text-xs text-gray-500 truncate">
-            +{lead.phone}{lead.service ? ` · ${SERVICES[lead.service] || lead.service}` : ''}{lead.fromAd ? ' · from an ad' : ''}{lead.mentionedPain ? ' · mentioned pain or injury' : ''}
+            +{lead.phone}{lead.service ? ` · ${SERVICES[lead.service] || lead.service}` : ''}{lead.fromForm ? ' · filled the lead form' : ''}{lead.fromAd ? ' · from an ad' : ''}{lead.mentionedPain ? ' · mentioned pain or injury' : ''}
             {lead.paused && lead.handoffReason ? ` · ${lead.handoffReason}` : ''}
           </p>
         </div>
