@@ -218,7 +218,10 @@ const createAgent = (deps) => {
       else break;
     }
     if (!pending.length) return { skipped: 'already_answered' };
-    const texts = pending.filter(m => TEXT_KINDS.has(m.kind || 'text')).map(m => m.text);
+    // A 👍 or other emoji reaction needs no reply.
+    const needsReply = pending.filter(m => (m.kind || 'text') !== 'reaction');
+    if (!needsReply.length) return { skipped: 'reaction_only' };
+    const texts = needsReply.filter(m => TEXT_KINDS.has(m.kind || 'text')).map(m => m.text);
     const text = texts.length ? texts.join('\n') : null;
 
     // A person is handling this chat: stay quiet, nudge them.

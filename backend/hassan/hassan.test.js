@@ -718,3 +718,28 @@ test('not interested: with no guide file, Hassan still replies kindly and stops'
   assert.strictEqual(s.wa.sent.filter(m => m.document).length, 0);
   assert.strictEqual((await s.store.getLead('923001112233')).stage, 'lost');
 });
+
+// ── Reactions and callback requests ─────────────────────────────────────────
+test('a reaction (👍) gets no reply', async () => {
+  const s = setup([{ reply: 'Hi! Would you like a Full Body Assessment this week?', stage: 'qualified' }]);
+  await s.say('hi');
+  const before = s.wa.sent.length;
+  await s.agent.handleInbound({ id: 'r1', from: '923001234567', at: s.now(), type: 'reaction', text: 'Reacted 👍' });
+  const r = await s.agent.respond('923001234567');
+  assert.strictEqual(r.skipped, 'reaction_only');
+  assert.strictEqual(s.wa.sent.length, before);
+});
+
+test('webhook: reactions come through with their emoji', () => {
+  const { parseWebhook } = require('./whatsapp');
+  const [m] = parseWebhook({ entry: [{ changes: [{ value: { metadata: { phone_number_id: 'p' }, messages: [{ id: 'x', from: '923001234567', timestamp: '1796000000', type: 'reaction', reaction: { emoji: '👍', message_id: 'y' } }] } }] }] });
+  assert.strictEqual(m.type, 'reaction');
+  assert.strictEqual(m.text, 'Reacted 👍');
+});
+
+test('playbook: Hassan never promises to message later, he hands it to the team', () => {
+  const { buildSystemPrompt } = require('./playbook');
+  const text = buildSystemPrompt(cfg());
+  assert.match(text, /cannot send messages later/);
+  assert.match(text, /Asked to be contacted/);
+});

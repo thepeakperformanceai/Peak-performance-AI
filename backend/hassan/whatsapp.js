@@ -66,6 +66,7 @@ const parseWebhook = (body) => {
         if (m.type === 'text') text = m.text?.body || '';
         else if (m.type === 'button') text = m.button?.text || '';
         else if (m.type === 'interactive') text = m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '';
+        else if (m.type === 'reaction') text = m.reaction?.emoji ? `Reacted ${m.reaction.emoji}` : 'Removed a reaction';
         out.push({
           id: m.id,
           from: m.from,
