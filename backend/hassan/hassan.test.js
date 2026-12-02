@@ -689,14 +689,14 @@ test('not interested: Hassan thanks them, sends the free guide once, and stops f
   const fs = require('fs'); const os = require('os'); const path = require('path');
   const file = path.join(os.tmpdir(), 'guide-test.pdf'); fs.writeFileSync(file, '%PDF-1.4');
   const s = setup();
-  const cfgGuide = { enabled: true, url: 'https://example.com/free-guide.pdf', file, filename: 'PP-10-Minute-Mobility-Routine.pdf', caption: '10-minute daily mobility routine' };
+  const cfgGuide = { enabled: true, url: 'https://example.com/free-guide.pdf', file, filename: 'Peak Performance Mobility Guide.pdf', caption: '10-minute daily mobility routine' };
   const { createAgent } = require('./agent');
   const agent = createAgent({ cfg: { ...cfg(), freeGuide: cfgGuide }, store: s.store, wa: s.wa, calendar: fakeCalendar([], true), brain: scriptedBrain([]), now: s.now, alert: async () => {}, log: { error() {}, log() {} } });
   await agent.handleInbound({ id: 'n1', from: '923352266868', at: s.now(), type: 'text', text: "Sorry I'm not interested", profileName: 'Abdul Ahad Khan' });
   await agent.respond('923352266868');
   const docs = s.wa.sent.filter(m => m.document);
   assert.strictEqual(docs.length, 1);
-  assert.strictEqual(docs[0].filename, 'PP-10-Minute-Mobility-Routine.pdf');
+  assert.strictEqual(docs[0].filename, 'Peak Performance Mobility Guide.pdf');
   const text = s.wa.sent.find(m => m.body && /free 10-minute mobility routine/.test(m.body));
   assert.ok(text, 'sent the friendly line');
   assert.doesNotMatch(text.body, /pressure|book|PKR|price/i);
