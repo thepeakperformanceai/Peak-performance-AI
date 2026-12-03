@@ -113,6 +113,15 @@ webhookRouter.get('/free-guide.pdf', (req, res) => {
   res.sendFile(require('path').resolve(g.file));
 });
 
+// Lab photos and sample report/card Hassan sends (Meta downloads them from here).
+webhookRouter.get('/media/:file', (req, res) => {
+  const name = String(req.params.file || '');
+  if (!/^(lab|sample)[\w .()-]*\.(jpe?g|png|pdf)$/i.test(name)) return res.sendStatus(404);
+  const file = require('path').join(config().media.dir, name);
+  if (!require('fs').existsSync(file)) return res.sendStatus(404);
+  res.sendFile(file);
+});
+
 // Check lead forms right now: /form-sync?key=…  (optional &hours=48 to look further back)
 webhookRouter.get('/form-sync', async (req, res) => {
   if (!keyOk(req)) return res.sendStatus(403);

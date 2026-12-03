@@ -38,9 +38,22 @@ const sendDocument = async (cfg, to, link, filename, caption = '') => {
   return res.data?.messages?.[0]?.id || null;
 };
 
-const markRead = async (cfg, messageId) => {
+// Send an image that Meta downloads from a public https link.
+const sendImage = async (cfg, to, link, caption = '') => {
+  const res = await api(cfg).post('/messages', {
+    messaging_product: 'whatsapp', recipient_type: 'individual', to,
+    type: 'image', image: { link, ...(caption ? { caption } : {}) }
+  });
+  return res.data?.messages?.[0]?.id || null;
+};
+
+// Blue ticks, and optionally "typing…" (WhatsApp shows it for up to 25s or until we reply).
+const markRead = async (cfg, messageId, typing = false) => {
   try {
-    await api(cfg).post('/messages', { messaging_product: 'whatsapp', status: 'read', message_id: messageId });
+    await api(cfg).post('/messages', {
+      messaging_product: 'whatsapp', status: 'read', message_id: messageId,
+      ...(typing ? { typing_indicator: { type: 'text' } } : {})
+    });
   } catch (_) { /* not important */ }
 };
 
@@ -85,4 +98,4 @@ const parseWebhook = (body) => {
   return out;
 };
 
-module.exports = { sendText, sendTemplate, sendDocument, markRead, validSignature, parseWebhook };
+module.exports = { sendText, sendTemplate, sendDocument, sendImage, markRead, validSignature, parseWebhook };

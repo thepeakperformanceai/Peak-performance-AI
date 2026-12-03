@@ -49,6 +49,8 @@ const leadSchema = new mongoose.Schema({
   firstInboundAt: Date,
   lastInboundAt: Date,
   lastOutboundAt: Date,
+  replyAttemptFor: String,   // id of the lead message Hassan last started answering
+  mediaSent: { type: [String], default: [] }, // photos | sample, so we don't resend
   followUpsSent: { type: [String], default: [] }, // same_day, day1, day3, day7
 
   messages: { type: [messageSchema], default: [] }

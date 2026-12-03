@@ -2,6 +2,7 @@
 const axios = require('axios');
 const { buildSystemPrompt } = require('./playbook');
 const { label } = require('./slots');
+const { cleanFirstName } = require('./rules');
 
 const HISTORY_LIMIT = 20;
 
@@ -26,9 +27,12 @@ const buildUserPrompt = ({ lead, messages, slots, now, feedback, medical, priceF
 
   return [
     `NOW (Karachi): ${label(now)}`,
-    `LEAD: name=${lead.name || 'unknown'}, stage=${lead.stage}, service=${lead.service || 'unknown'}, came from ${lead.fromForm ? 'our Meta lead form (they asked to be contacted)' : lead.fromAd ? 'a Meta ad' : 'a direct message'}`,
+    `LEAD: first name=${cleanFirstName(lead.name || lead.fullName || lead.profileName) || 'unknown (don\'t use a name)'}, stage=${lead.stage}, service=${lead.service || 'unknown'}, came from ${lead.fromForm ? 'our Meta lead form (they asked to be contacted)' : lead.fromAd ? 'a Meta ad' : 'a direct message'}`,
     lead.fromForm && (lead.formAnswers || []).length
-      ? `THEIR FORM ANSWERS (already answered, don't ask these again; if they said they want to book, go straight to offering slots that match when they want to come in):\n${lead.formAnswers.map(a => `- ${a.question} ${a.answer}`).join('\n')}`
+      ? `THEIR FORM ANSWERS (already answered, don't ask these again):\n${lead.formAnswers.map(a => `- ${a.question} ${a.answer}`).join('\n')}\n${
+          lead.formAnswers.some(a => /just looking|not right now|no,? not/i.test(a.answer))
+            ? 'They are BROWSING ("just looking" / "not right now"). Explain first: answer what they ask, make it about them, ask one question. Only offer times once they show they want to come in.'
+            : 'They said they want to come in soon, so once their questions are answered you can offer two times that match when they said.'}`
       : '',
     '',
     'AVAILABLE SLOTS (every free 30-minute slot for the next week; book using the id in [brackets]):',

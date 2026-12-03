@@ -20,6 +20,9 @@ const BOT_CHECK = /\b(are you (a )?(bot|robot|real|human|ai)|is this (a )?(bot|r
 // Not interested / not now: Hassan sends the free guide and stops following up.
 const NOT_INTERESTED = /\b(not interested|no interest|not intrested|no thanks?|no thank you|nah thanks|not now|not right now|maybe later|some other time|not at the moment|don'?t need (it|this|that)|do not need|no need|not looking|not for me|stop (messaging|texting|sending)|unsubscribe|remove me|dont message|don'?t message|interest nahi|interested nahi|intrested nahi|nahi chahiye|nahin chahiye|zaroorat nahi|zarurat nahi|abhi nahi|phir kabhi|rehne do|rehnay do|mat bhejo)\b/i;
 
+// Asking for lab photos or a sample report/card. "video call" is the online question, not this.
+const MEDIA = /\b(pics?|pictures?|photos?|images?|tasveer\w*|tasweer\w*|sample( report| card)?|example report|demo report|report (sample|example))\b/i;
+
 const detectIntent = (text = '') => {
   if (FARAZ.test(text)) return { handoff: 'faraz', reason: 'Partnership, complaint or asked for a person' };
   const out = {};
@@ -27,6 +30,9 @@ const detectIntent = (text = '') => {
   if (MEDICAL.test(text)) out.medical = true;
   if (!out.pricePushback && !out.medical && NOT_INTERESTED.test(text)) out.notInterested = true;
   if (!out.pricePushback && !out.medical && !out.notInterested && BOT_CHECK.test(text)) out.botCheck = true;
+  if (!out.notInterested && MEDIA.test(text) && !/video call/i.test(text)) {
+    out.media = /\b(sample|example|demo|report)\b/i.test(text) ? 'sample' : 'photos';
+  }
   return out;
 };
 
@@ -90,6 +96,37 @@ const checkMedicalReply = (reply) => {
 const checkFixedPriceReply = (reply) =>
   /\b(fix|fixed|same (price )?for everyone|standard price)\b/i.test(reply || '') ? [] : ['did not say the price is fixed'];
 
+// A bare "no" / "nahi": stop nudging. (Not the free guide: it may just answer a question.)
+const BARE_NO = /^\s*(no+|nope|nah|na|nai|nahi|nahin|nhi|no (sir|bro|bhai|thanks?)|not really)\s*[.!]*\s*$/i;
+
+// WhatsApp profile and form names -> a first name we can say out loud, or ''.
+// "Saaad._.Khan" -> "Saad", "huda" -> "Huda", "Esmikan's by Nehal" -> '' (a business).
+const BUSINESS = /('s\b|\b(by|store|shop|official|clothing|studio|traders?|enterprises?|collection|boutique|salon|ltd|pvt|services|solutions|agency|brand|foods?|kitchen|cafe)\b)/i;
+const cleanFirstName = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s || BUSINESS.test(s)) return '';
+  const token = s.split(/[\s._\-|/@,]+/u).find(t => /\p{L}/u.test(t)) || '';
+  let w = (token.match(/^\p{L}+/u) || [''])[0].replace(/(\p{L})\1{2,}/gu, '$1$1');
+  if ([...w].length < 2 || [...w].length > 15) return '';
+  if (/^[a-z]+$/i.test(w)) w = w[0].toUpperCase() + w.slice(1).toLowerCase();
+  return w;
+};
+
+// Strip what gives a bot away: em dashes, markdown bold, bullet lists.
+const humanize = (text = '') => String(text)
+  .replace(/\s*[—–]\s*/g, ', ')
+  .replace(/\*\*?([^*]+)\*\*?/g, '$1')
+  .replace(/^\s*[-•]\s+/gm, '')
+  .replace(/,\s*([.!?])/g, '$1')
+  .trim();
+
+// Split a reply into at most 3 WhatsApp messages at blank lines.
+const splitMessages = (text = '', max = 3) => {
+  const parts = String(text).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  if (parts.length <= max) return parts;
+  return [...parts.slice(0, max - 1), parts.slice(max - 1).join('\n')];
+};
+
 // ── WhatsApp windows (what is free to send) ──────────────────────────────────
 
 // 24h customer-service window: free-form messages allowed.
@@ -130,4 +167,4 @@ const parseProfile = (text = '') => {
   return out;
 };
 
-module.exports = { parseProfile, detectIntent, checkReply, checkMedicalReply, checkFixedPriceReply, amountsIn, serviceWindowOpen, adWindowOpen, HOUR };
+module.exports = { parseProfile, detectIntent, cleanFirstName, humanize, splitMessages, BARE_NO, checkReply, checkMedicalReply, checkFixedPriceReply, amountsIn, serviceWindowOpen, adWindowOpen, HOUR };

@@ -27,6 +27,21 @@ const DEFAULT_LOCATIONS = [
   { id: 'lab', label: 'Peak Performance Lab, Khayaban-e-Rahat', days: [1, 2, 3, 4, 5, 6], start: '18:00', end: '22:00' }
 ];
 
+// Lab photos and sample files: from env links, else any matching file in assets/hassan-media.
+const MEDIA_DIR = require('path').join(__dirname, '..', 'assets', 'hassan-media');
+const mediaConfig = () => {
+  const base = `${String(process.env.HASSAN_PUBLIC_URL || 'https://backend.peakaiperformance.com').replace(/\/$/, '')}/api/whatsapp/webhook/media/`;
+  const list = (v) => String(v || '').split(',').map(s => s.trim()).filter(Boolean);
+  let files = [];
+  try { files = require('fs').readdirSync(MEDIA_DIR).sort(); } catch (_) { /* no folder */ }
+  const local = (re) => files.filter(f => re.test(f)).map(f => base + encodeURIComponent(f));
+  return {
+    dir: MEDIA_DIR,
+    labPhotos: list(process.env.HASSAN_LAB_PHOTOS).length ? list(process.env.HASSAN_LAB_PHOTOS) : local(/^lab[^/]*\.(jpe?g|png)$/i).slice(0, 4),
+    sample: list(process.env.HASSAN_SAMPLE_MEDIA).length ? list(process.env.HASSAN_SAMPLE_MEDIA) : local(/^sample[^/]*\.(jpe?g|png|pdf)$/i).slice(0, 3)
+  };
+};
+
 const config = () => ({
   enabled: bool(process.env.HASSAN_ENABLED, false),
 
@@ -106,7 +121,23 @@ const config = () => ({
   // Real Google Maps link for the lab. Hassan may share ONLY this link.
   mapsLink: process.env.HASSAN_MAPS_LINK || '',
   // Wait this long after a message so quick back-to-back messages get one reply.
+  // (Only used when human pace is off. 0 = reply instantly, no typing pauses.)
   replyDelayMs: num(process.env.HASSAN_REPLY_DELAY_MS, 6000),
+
+  // Human pace: reply after a random 1.5-4 minutes, read the message just before
+  // answering, show "typing…", and send long answers as 2-3 short messages.
+  pace: {
+    enabled: bool(process.env.HASSAN_HUMAN_PACE, true),
+    minDelayS: num(process.env.HASSAN_REPLY_MIN_S, 90),
+    maxDelayS: num(process.env.HASSAN_REPLY_MAX_S, 240),
+    // If they send another message while we wait, answer at least this long after it.
+    batchS: num(process.env.HASSAN_REPLY_BATCH_S, 30)
+  },
+
+  // Lab photos and a sample report/card Hassan can send when asked.
+  // Put the files in backend/assets/hassan-media (lab-1.jpg, lab-2.jpg, sample-card.jpg, sample-report.pdf…)
+  // or list public links in HASSAN_LAB_PHOTOS / HASSAN_SAMPLE_MEDIA (comma-separated).
+  media: mediaConfig(),
 
   // Google Calendar (optional): bookings are added, cancellations removed,
   // and anything else in the calendar blocks that time.

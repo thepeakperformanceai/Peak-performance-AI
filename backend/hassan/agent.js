@@ -1,11 +1,13 @@
 // Hassan's decision loop: one inbound WhatsApp message in, at most one reply out.
-const { parseProfile, detectIntent, checkReply, checkMedicalReply, checkFixedPriceReply, serviceWindowOpen, adWindowOpen, HOUR } = require('./rules');
+const { parseProfile, detectIntent, cleanFirstName, humanize, splitMessages, BARE_NO, checkReply, checkMedicalReply, checkFixedPriceReply, serviceWindowOpen, adWindowOpen, HOUR } = require('./rules');
 const { slotsToOffer, freeSlots, parseSlotId, label } = require('./slots');
 const { pkr } = require('./playbook');
 
 const MIN = 60 * 1000;
 const monthKey = (d) => d.toISOString().slice(0, 7);
-const firstName = (lead) => (lead.name || lead.fullName || lead.profileName || '').split(/\s+/)[0] || '';
+const firstName = (lead) => cleanFirstName(lead.name || lead.fullName || lead.profileName);
+// Same person always gets the same wording; different people get different wording.
+const pick = (lead, options) => options[[...String(lead.phone || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % options.length];
 
 const HOLDING = {
   faraz: 'Of course. Let me get Faraz to message you personally on this.',
@@ -40,6 +42,11 @@ const createAgent = (deps) => {
   const now = deps.now || (() => new Date());
   const alert = deps.alert || (async () => {});
   const log = deps.log || console;
+  const sleep = deps.sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
+  const random = deps.random || Math.random;
+  const pace = cfg.pace && cfg.pace.enabled && cfg.replyDelayMs !== 0 ? cfg.pace : null;
+  // Roughly how long a person takes to type this (WhatsApp shows "typing…" for up to 25s).
+  const typingMs = (text) => Math.min(18000, Math.max(3000, String(text).length * 55));
 
   // Messages from the same person are handled one at a time; bookings globally.
   const queues = new Map();
@@ -199,22 +206,60 @@ const createAgent = (deps) => {
       lead.adHeadline = msg.adHeadline;
     }
     record(lead, 'lead', msg.text ?? `[${msg.type} message]`, { waId: msg.id, kind: msg.type || 'text' });
-    if (wa.markRead) Promise.resolve().then(() => wa.markRead(cfg, msg.id)).catch(() => {});
+    // With human pace, the blue ticks come when Hassan "picks up the phone", not instantly.
+    if (wa.markRead && !pace) Promise.resolve().then(() => wa.markRead(cfg, msg.id)).catch(() => {});
     return { lead: await store.saveLead(lead), stored: true };
   });
 
-  // 2) Wait a few seconds so quick back-to-back messages get one reply.
-  const timers = new Map();
+  // 2) Wait before answering: a random 1.5-4 minutes (human pace), or a few seconds.
+  //    Back-to-back messages get one reply.
+  const timers = new Map(); // phone -> { timer, due }
+  const schedule = (phone, due) => {
+    const old = timers.get(phone);
+    if (old) clearTimeout(old.timer);
+    const timer = setTimeout(() => {
+      timers.delete(phone);
+      respond(phone).catch(e => log.error('[hassan] reply failed:', e.message));
+    }, Math.max(0, due - Date.now()));
+    timer.unref?.();
+    timers.set(phone, { timer, due });
+  };
   const handleInbound = async (msg) => {
     const s = await storeInbound(msg);
     if (s.skipped) return s;
-    if (!cfg.replyDelayMs) return respond(msg.from);
-    clearTimeout(timers.get(msg.from));
-    timers.set(msg.from, setTimeout(() => {
-      timers.delete(msg.from);
-      respond(msg.from).catch(e => log.error('[hassan] reply failed:', e.message));
-    }, cfg.replyDelayMs));
+    if (!pace) {
+      if (!cfg.replyDelayMs) return respond(msg.from);
+      schedule(msg.from, Date.now() + cfg.replyDelayMs);
+      return { action: 'queued' };
+    }
+    const waiting = timers.get(msg.from);
+    const batch = Date.now() + pace.batchS * 1000;
+    const fresh = Date.now() + (pace.minDelayS + random() * (pace.maxDelayS - pace.minDelayS)) * 1000;
+    schedule(msg.from, waiting ? Math.max(waiting.due, batch) : fresh);
     return { action: 'queued' };
+  };
+
+  // "Picks up the phone": blue ticks + typing…, on their latest message.
+  const typing = (lead) => {
+    const last = [...(lead.messages || [])].reverse().find(m => m.by === 'lead' && m.waId);
+    if (pace && wa.markRead && last) return Promise.resolve(wa.markRead(cfg, last.waId, true)).catch(() => {});
+    return Promise.resolve();
+  };
+
+  // Send a reply the way a person would: 1-3 short messages, a typing pause before each.
+  const sendHuman = async (lead, text, startedAt = Date.now()) => {
+    const parts = splitMessages(humanize(text));
+    let ok = false;
+    for (let i = 0; i < parts.length; i++) {
+      if (pace) {
+        if (i > 0) await typing(lead);
+        const spent = i === 0 ? Date.now() - startedAt : 0;
+        await sleep(Math.max(0, typingMs(parts[i]) - spent));
+      }
+      ok = await sendText(lead, parts[i]);
+      if (!ok) break;
+    }
+    return ok;
   };
 
   const TEXT_KINDS = new Set(['text', 'button', 'interactive']);
@@ -246,6 +291,10 @@ const createAgent = (deps) => {
       }
       return { lead: await store.saveLead(lead), action: 'paused' };
     }
+
+    lead.replyAttemptFor = needsReply[needsReply.length - 1].waId || null;
+    const startedAt = Date.now();
+    await typing(lead);
 
     if (text === null) {
       await sendText(lead, NON_TEXT_REPLY);
@@ -309,6 +358,43 @@ const createAgent = (deps) => {
         }
       }
       return { lead: await store.saveLead(lead), action: 'not_interested' };
+    }
+
+    // Lab photos / sample report: send them if we have them, otherwise Faraz sends them.
+    // (Never "I'll ask the team" and then nothing.)
+    if (intent.media && !intent.medical && !intent.pricePushback) {
+      const kind = intent.media;
+      const links = (cfg.media && (kind === 'sample' ? cfg.media.sample : cfg.media.labPhotos)) || [];
+      if (!links.length || !wa.sendImage) {
+        await handOff(lead, 'faraz', kind === 'sample' ? 'Asked for a sample report: please send one' : 'Asked for photos of the lab: please send some',
+          kind === 'sample' ? 'Sure, Faraz from our team will send you a sample report shortly.' : 'Sure, Faraz from our team will send you some photos of the lab shortly.');
+        return { lead: await store.saveLead(lead), action: 'handoff' };
+      }
+      if (!(lead.mediaSent || []).includes(kind)) {
+        const intro = kind === 'sample'
+          ? "Sure, here's what a client gets after the assessment (sample, name hidden)."
+          : "Sure, here's our lab.";
+        if (await sendHuman(lead, intro, startedAt)) {
+          for (const link of links) {
+            try {
+              const isPdf = /\.pdf($|\?)/i.test(link);
+              const waId = isPdf
+                ? await wa.sendDocument(cfg, lead.phone, link, 'Peak Performance sample report.pdf', '')
+                : await wa.sendImage(cfg, lead.phone, link, '');
+              record(lead, 'hassan', `[${kind === 'sample' ? 'Sample' : 'Lab photo'}] ${decodeURIComponent(link.split('/').pop())}`, { waId, kind: isPdf ? 'document' : 'image' });
+              lead.lastOutboundAt = now();
+            } catch (e) {
+              record(lead, 'system', `Not sent: ${link} (${e.response?.data?.error?.message || e.message})`, { kind: 'note', failed: true });
+            }
+          }
+          lead.mediaSent = [...(lead.mediaSent || []), kind];
+        }
+        // If they asked anything else in the same message, let the AI answer that too.
+        if (text.replace(/[^\p{L}]+/gu, ' ').trim().split(/\s+/).length <= 4) {
+          await sendHuman(lead, lead.stage === 'slot_offered' ? 'Did either of those times work for you?' : 'Anything else you want to know before you come in?');
+          return { lead: await store.saveLead(lead), action: 'media' };
+        }
+      }
     }
 
     // Pain or injury: noted, and we steer them to a physio assessment (no handoff).
@@ -408,20 +494,30 @@ const createAgent = (deps) => {
     }
 
     if (decision.stage) setStage(lead, decision.stage);
-    await sendText(lead, decision.reply);
+    await sendHuman(lead, decision.reply, startedAt);
     return { lead: await store.saveLead(lead), action: 'replied' };
   });
 
   // ── follow-ups and reminders (run every few minutes) ─────────────────────
   const FOLLOW_UPS = [
-    { key: 'same_day', afterHours: 2, from: 'outbound', freeForm: true,
+    // Worded like a person checking in, and different for different people.
+    { key: 'same_day', afterHours: 3, from: 'outbound', freeForm: true,
       text: (n, lead) => lead.mentionedPain
-        ? `Hi ${n || 'there'}, happy to hold a slot with our physio so it can be assessed properly. Want me to lock one in?`
-        : `Hi ${n || 'there'}, happy to hold an evening slot for you. Want me to lock one in?` },
+        ? pick(lead, [`${n ? `${n}, ` : ''}did you want me to set up a time with our physio so they can take a proper look?`,
+                      `Hey${n ? ` ${n}` : ''}, should I find you a physio slot for that?`])
+        : lead.stage === 'slot_offered'
+          ? pick(lead, [`Hey${n ? ` ${n}` : ''}, did either of those times work, or is another evening better for you?`,
+                        `${n ? `${n}, ` : ''}any evening that suits you better? I can check`,
+                        `Hi${n ? ` ${n}` : ''}, just checking if you'd like me to keep one of those times for you`])
+          : pick(lead, [`Hey${n ? ` ${n}` : ''}, anything you'd like to know about the assessment?`,
+                        `${n ? `${n}, ` : ''}happy to answer any questions about how it works`,
+                        `Hi${n ? ` ${n}` : ''}, did you have any questions I can help with?`]) },
     { key: 'day1', afterHours: 22, from: 'inbound', freeForm: true,
       text: (n, lead) => lead.mentionedPain
-        ? `Quick one${n ? `, ${n}` : ''}: shall I book you in with our physiotherapist, so it gets assessed properly?`
-        : `Quick one${n ? `, ${n}` : ''}: most people who come in are surprised by their left-right difference. Want to find yours?` },
+        ? `Hi${n ? ` ${n}` : ''}, how's it feeling today? If it's still bothering you, our physio can take a look any evening`
+        : pick(lead, [`Hi${n ? ` ${n}` : ''}, most people who come in are surprised by how different their left and right sides are. Would you like to find out yours?`,
+                      `Hey${n ? ` ${n}` : ''}, if it helps, the whole thing takes 30 mins and you leave knowing exactly what to work on. Want me to check a time?`,
+                      `Hi${n ? ` ${n}` : ''}, still thinking about it? Happy to answer anything`]) },
     { key: 'day3', afterHours: 72, from: 'inbound', template: 'day3',
       note: 'Day 3 follow-up (template)' },
     { key: 'day7', afterHours: 156, from: 'inbound', template: 'day7',
@@ -437,6 +533,12 @@ const createAgent = (deps) => {
     const sent = new Set(lead.followUpsSent || []);
     // They said "next week" / "I'll let you know": no nudges in the next few days, only the day-7 check-in.
     const lastSaid = [...(lead.messages || [])].reverse().find(m => m.by === 'lead')?.text || '';
+    // A plain "no": stop nudging altogether.
+    if (BARE_NO.test(lastSaid)) {
+      lead.followUpsSent = FOLLOW_UPS.map(f => f.key);
+      await store.saveLead(lead);
+      return null;
+    }
     if (DEFERRAL.test(lastSaid) && ['same_day', 'day1', 'day3'].some(k => !sent.has(k))) {
       ['same_day', 'day1', 'day3'].forEach(k => sent.add(k));
       lead.followUpsSent = [...sent];
@@ -505,7 +607,17 @@ const createAgent = (deps) => {
   };
 
   const runScheduled = async () => {
-    const results = { followUps: 0, reminders: 0 };
+    const results = { followUps: 0, reminders: 0, caughtUp: 0 };
+    // Replies that were waiting when the server restarted: answer them now (once per message).
+    if (pace && store.leadsAwaitingReply) {
+      const t = now().getTime();
+      for (const l of await store.leadsAwaitingReply(new Date(t - 20 * HOUR))) {
+        const last = [...(l.messages || [])].reverse().find(m => m.by === 'lead');
+        if (timers.has(l.phone) || !last || (last.waId && l.replyAttemptFor === last.waId)) continue;
+        if (t - new Date(l.lastInboundAt).getTime() < (pace.maxDelayS + 120) * 1000) continue;
+        try { const r = await respond(l.phone); if (r && r.action) results.caughtUp++; } catch (e) { log.error('[hassan] catch-up reply failed:', e.message); }
+      }
+    }
     for (const lead of await store.leadsAwaitingFollowUp()) {
       try { if (await followUpLead(lead.phone)) results.followUps++; } catch (e) { log.error('[hassan] follow-up failed:', e.message); }
     }
@@ -592,7 +704,7 @@ const createAgent = (deps) => {
         return { lead: saved, action: 'already_in_chat' };
       }
 
-      const first = String(f.name || lead.name || '').trim().split(/\s+/)[0] || 'there';
+      const first = cleanFirstName(f.name || lead.name || lead.profileName) || 'there';
       const useForm = !!cfg.whatsapp.templates.form;
       const tpl = useForm ? cfg.whatsapp.templates.form : cfg.whatsapp.templates.open;
       const text = String((useForm && cfg.whatsapp.formText) || cfg.whatsapp.openText || '').replace('{{1}}', first);

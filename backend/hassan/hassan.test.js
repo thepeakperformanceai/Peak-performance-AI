@@ -11,7 +11,7 @@ const { config } = require('./config');
 const { buildSystemPrompt } = require('./playbook');
 
 const HOUR = 3600 * 1000;
-const cfg = () => ({ ...config(), replyDelayMs: 0, mapsLink: '', freeMode: true, freeServiceMessagesPerMonth: 1000, serviceWarnAt: 900,
+const cfg = () => ({ ...config(), pace: { enabled: false }, media: { labPhotos: [], sample: [] }, replyDelayMs: 0, mapsLink: '', freeMode: true, freeServiceMessagesPerMonth: 1000, serviceWarnAt: 900,
   whatsapp: { ...config().whatsapp, appSecret: 'shh', templates: { day3: 'pp_day3', day7: 'pp_day7', reminder: 'pp_reminder', open: 'pp_open' } } });
 
 // ── fakes ────────────────────────────────────────────────────────────────────
@@ -332,9 +332,9 @@ test('follow-ups: same day and day 1 free-form; day 3 template only for ad leads
   // ad lead
   const h = setup(Array(3).fill({ reply: 'Hi, Hassan here from Peak Performance. Thursday 7pm or Saturday 6:30pm?', stage: 'slot_offered' }));
   await h.say('price?', { fromAd: true });
-  h.advance(1 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), null);
+  h.advance(2 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), null);
   h.advance(1.5 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), 'same_day');
-  h.advance(20 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), 'day1');
+  h.advance(19 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), 'day1');
   h.advance(50 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), 'day3');
   assert.strictEqual(h.wa.sent[h.wa.sent.length - 1].template, 'pp_day3');
   h.advance(90 * HOUR); assert.strictEqual(await h.agent.followUpLead('923001234567'), 'day7');
@@ -820,4 +820,75 @@ test('lead says "will let u know but next week": no same-day/day-1/day-3 nudges,
   const lead = await h.store.getLead('923001234567');
   assert.ok(lead.followUpsSent.includes('day7'), 'day 7 check-in is the only one attempted');
   assert.ok(h.wa.sent.slice(0, before).every(m => !/lock one in|Quick one/.test(m.body || '')), 'no nudges before day 7');
+});
+
+
+// ── sounding human (Dec 2026) ────────────────────────────────────────────────
+const { cleanFirstName, humanize, splitMessages } = require('./rules');
+
+test('names from WhatsApp profiles are cleaned up', () => {
+  assert.strictEqual(cleanFirstName('Saaad._.Khan'), 'Saad');
+  assert.strictEqual(cleanFirstName('huda'), 'Huda');
+  assert.strictEqual(cleanFirstName("Esmikan's by Nehal"), '');
+  assert.strictEqual(cleanFirstName('+15551745471'), '');
+  assert.strictEqual(cleanFirstName('Iqbal Qadrijfhvw'), 'Iqbal');
+});
+
+test('replies lose em dashes and markdown, and split into short messages', async () => {
+  assert.strictEqual(humanize('Friday 7pm or Saturday 6:30pm open—which works?'), 'Friday 7pm or Saturday 6:30pm open, which works?');
+  assert.deepStrictEqual(splitMessages('one\n\ntwo\n\nthree\n\nfour'), ['one', 'two', 'three\nfour']);
+  const h = setup([{ reply: 'It takes 30 mins and checks how each side of your body moves.\n\nYou get your Physical Card and a plan.\n\nWhat do you train?', stage: 'qualified' }]);
+  await h.say('what is this?');
+  assert.deepStrictEqual(h.wa.sent.map(x => x.body), ['It takes 30 mins and checks how each side of your body moves.', 'You get your Physical Card and a plan.', 'What do you train?']);
+});
+
+test('human pace: reply waits 1.5-4 min, shows typing, batches extra messages', async () => {
+  const reads = [];
+  const c = { ...cfg(), replyDelayMs: 6000, pace: { enabled: true, minDelayS: 0.05, maxDelayS: 0.05, batchS: 0.02 } };
+  const h = setup([{ reply: 'Sure, it takes 30 mins.', stage: 'qualified' }], { cfg: c });
+  h.wa.markRead = async (cf, id, typing) => { reads.push({ id, typing }); };
+  const agent2 = createAgent({ cfg: c, store: h.store, wa: h.wa, brain: h.brain, now: h.now, alert: async () => {}, log: { error() {} }, sleep: async () => {} });
+  await agent2.handleInbound({ id: 'm1', from: '923001234567', at: h.now(), type: 'text', text: 'hi' });
+  await agent2.handleInbound({ id: 'm2', from: '923001234567', at: h.now(), type: 'text', text: 'what is it' });
+  assert.strictEqual(h.wa.sent.length, 0, 'not instant ' + JSON.stringify(h.wa.sent));
+  assert.strictEqual(reads.length, 0, 'no instant blue ticks');
+  await new Promise(r => setTimeout(r, 150));
+  assert.strictEqual(h.wa.sent.length, 1);
+  assert.deepStrictEqual(reads[0], { id: 'm2', typing: true });
+});
+
+test('a bare "no" stops the nudges', async () => {
+  const h = setup([{ reply: 'Hi, Hassan here from Peak Performance. Friday 7pm or Saturday 6:30pm?', stage: 'slot_offered' }, { reply: 'No problem. What do you train?', stage: 'qualified' }]);
+  await h.say('price?');
+  await h.say('No');
+  h.advance(30 * HOUR);
+  assert.strictEqual(await h.agent.followUpLead('923001234567'), null);
+  h.advance(10 * HOUR);
+  assert.strictEqual(await h.agent.followUpLead('923001234567'), null);
+  assert.strictEqual(h.wa.sent.length, 2);
+});
+
+test('asked for photos with none set up: Faraz is told, no empty promise', async () => {
+  const h = setup([]);
+  const r = await h.say('Pictures');
+  assert.strictEqual(r.action, 'handoff');
+  assert.match(h.wa.sent[0].body, /Faraz/);
+  assert.ok(h.alerts.some(a => /Hassan handed a chat/.test(a)));
+});
+
+test('asked for photos with photos set up: they are sent', async () => {
+  const c = { ...cfg(), media: { labPhotos: ['https://x.test/media/lab-1.jpg', 'https://x.test/media/lab-2.jpg'], sample: [] } };
+  const h = setup([], { cfg: c });
+  h.wa.sendImage = async (cf, to, link) => { h.wa.sent.push({ to, image: link }); return 'img'; };
+  const r = await h.say('pics?');
+  assert.strictEqual(r.action, 'media');
+  assert.strictEqual(h.wa.sent.filter(x => x.image).length, 2);
+  assert.deepStrictEqual((await h.store.getLead('923001234567')).mediaSent, ['photos']);
+});
+
+test('browsing form leads are told to explain first', () => {
+  const prompt = buildUserPrompt({ lead: { stage: 'qualified', fromForm: true, name: 'huda', formAnswers: [{ question: 'When would you like to come in?', answer: 'Just looking for now' }] }, messages: [], slots: [], now: T0 });
+  assert.match(prompt, /BROWSING/);
+  assert.match(prompt, /first name=Huda/);
+  assert.match(buildSystemPrompt(cfg()), /EXPLAIN FIRST/);
 });

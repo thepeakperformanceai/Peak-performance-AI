@@ -23,6 +23,10 @@ const mongoStore = {
   async leadsAwaitingFollowUp() {
     return plain(await HassanLead.find({ paused: false, stage: { $in: ['new', 'qualified', 'slot_offered'] } }).lean());
   },
+  // Chats where the lead spoke last in the past day (a reply may have been lost in a restart).
+  async leadsAwaitingReply(since) {
+    return plain(await HassanLead.find({ paused: false, lastInboundAt: { $gte: since }, $expr: { $gt: ['$lastInboundAt', { $ifNull: ['$lastOutboundAt', new Date(0)] }] } }).lean());
+  },
   async bookingsBetween(from, to) {
     return plain(await HassanBooking.find({ start: { $gte: from, $lt: to } }).sort({ start: 1 }).lean());
   },
