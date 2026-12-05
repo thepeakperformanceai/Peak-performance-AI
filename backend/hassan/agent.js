@@ -265,7 +265,7 @@ const createAgent = (deps) => {
   const TEXT_KINDS = new Set(['text', 'button', 'interactive']);
 
   // 3) Answer everything the lead said since our last message.
-  const respond = (phone) => serial(phone, async () => {
+  const respondNow = async (phone) => {
     const lead = await store.getLead(phone);
     if (!lead) return { skipped: 'no_lead' };
     const pending = [];
@@ -496,7 +496,31 @@ const createAgent = (deps) => {
     if (decision.stage) setStage(lead, decision.stage);
     await sendHuman(lead, decision.reply, startedAt);
     return { lead: await store.saveLead(lead), action: 'replied' };
-  });
+  };
+
+  // 4) First time Hassan answers someone new, email the team what was said.
+  const NOTIFY_ACTIONS = new Set(['replied', 'booked', 'ask_name', 'physio_referral', 'fixed_price', 'non_text', 'bot_check', 'slot_gone', 'media']);
+  const notifyNewLead = async (r) => {
+    if (!cfg.notifyNewLeads || !r || !r.lead || !NOTIFY_ACTIONS.has(r.action)) return r;
+    const lead = r.lead;
+    if (lead.newLeadAlertAt) return r;
+    // Chats that started before this feature existed don't count as new.
+    if (lead.firstInboundAt && now() - new Date(lead.firstInboundAt) > 48 * HOUR) return r;
+    const who = lead.name || lead.profileName || 'New lead';
+    const theirs = (lead.messages || []).filter(m => m.by === 'lead').slice(-5).map(m => `${who}: ${m.text}`);
+    const ours = [...(lead.messages || [])].reverse().find(m => m.by === 'hassan' && !m.failed);
+    const source = lead.fromAd ? `Meta ad${lead.adHeadline ? ` ("${lead.adHeadline}")` : ''}` : lead.fromForm ? 'Meta lead form' : 'WhatsApp (website or direct)';
+    lead.newLeadAlertAt = now();
+    await alert(`New lead: ${who} (+${lead.phone})`, [
+      ...theirs, '',
+      ours ? `Hassan: ${ours.text}` : 'Hassan: (no reply sent)', '',
+      `Came from: ${source}`,
+      `Status: ${r.action === 'booked' ? 'booked' : lead.stage}`, '',
+      'Full chat: PP dashboard > Inbox.'
+    ].join('\n'));
+    return { ...r, lead: await store.saveLead(lead) };
+  };
+  const respond = (phone) => serial(phone, async () => notifyNewLead(await respondNow(phone)));
 
   // ── follow-ups and reminders (run every few minutes) ─────────────────────
   const FOLLOW_UPS = [

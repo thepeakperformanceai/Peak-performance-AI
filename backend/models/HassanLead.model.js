@@ -45,6 +45,7 @@ const leadSchema = new mongoose.Schema({
   handoffReason: String,
   mentionedPain: { type: Boolean, default: false }, // told us about pain/injury → steered to physio
   lastAlertAt: Date,
+  newLeadAlertAt: Date,      // emailed the team about this new lead
 
   firstInboundAt: Date,
   lastInboundAt: Date,

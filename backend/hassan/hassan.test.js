@@ -11,7 +11,7 @@ const { config } = require('./config');
 const { buildSystemPrompt } = require('./playbook');
 
 const HOUR = 3600 * 1000;
-const cfg = () => ({ ...config(), pace: { enabled: false }, media: { labPhotos: [], sample: [] }, replyDelayMs: 0, mapsLink: '', freeMode: true, freeServiceMessagesPerMonth: 1000, serviceWarnAt: 900,
+const cfg = () => ({ ...config(), notifyNewLeads: false, pace: { enabled: false }, media: { labPhotos: [], sample: [] }, replyDelayMs: 0, mapsLink: '', freeMode: true, freeServiceMessagesPerMonth: 1000, serviceWarnAt: 900,
   whatsapp: { ...config().whatsapp, appSecret: 'shh', templates: { day3: 'pp_day3', day7: 'pp_day7', reminder: 'pp_reminder', open: 'pp_open' } } });
 
 // ── fakes ────────────────────────────────────────────────────────────────────
@@ -891,4 +891,10 @@ test('browsing form leads are told to explain first', () => {
   assert.match(prompt, /BROWSING/);
   assert.match(prompt, /first name=Huda/);
   assert.match(buildSystemPrompt(cfg()), /EXPLAIN FIRST/);
+});
+
+test('first reply to a new lead emails the team once', async () => {
+  const h = setup([{ reply: 'Hi, Hassan here from Peak Performance. What do you train?', stage: 'qualified' }, { reply: 'Nice. Friday 6pm or Saturday 6pm?', stage: 'slot_offered' }], { cfg: { ...cfg(), notifyNewLeads: true } });
+  await h.say('hi'); await h.say('padel');
+  assert.strictEqual(h.alerts.filter(a => /^New lead:/.test(a)).length, 1);
 });

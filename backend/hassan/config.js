@@ -107,6 +107,8 @@ const config = () => ({
   },
 
   alertEmail: process.env.HASSAN_ALERT_EMAIL || '',
+  // Email the team the first exchange with every new lead.
+  notifyNewLeads: bool(process.env.HASSAN_NOTIFY_NEW_LEADS, true),
 
   services: json(process.env.HASSAN_SERVICES, DEFAULT_SERVICES),
   locations: json(process.env.HASSAN_LOCATIONS, DEFAULT_LOCATIONS),
