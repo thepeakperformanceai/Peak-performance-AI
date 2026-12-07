@@ -1,6 +1,6 @@
 // Hassan's decision loop: one inbound WhatsApp message in, at most one reply out.
 const { parseProfile, detectIntent, cleanFirstName, humanize, splitMessages, BARE_NO, checkReply, checkMedicalReply, checkFixedPriceReply, serviceWindowOpen, adWindowOpen, HOUR } = require('./rules');
-const { slotsToOffer, freeSlots, parseSlotId, label } = require('./slots');
+const { slotsToOffer, freeSlots, parseSlotId, label, pkt, fromPkt } = require('./slots');
 const { pkr } = require('./playbook');
 
 const MIN = 60 * 1000;
@@ -705,8 +705,41 @@ const createAgent = (deps) => {
     return ok ? due.key : null;
   };
 
+  // ── nightly report email (once a day, after cfg.digestTime Karachi time) ──
+  const STAGE_LABEL = { new: 'just started', qualified: 'chatting', slot_offered: 'offered a slot', booked: 'BOOKED', handoff: 'needs you', lost: 'not interested' };
+  const dailyDigest = async () => {
+    if (!cfg.dailyDigest || !store.listLeads) return false;
+    const t = now(); const p = pkt(t);
+    const [dh, dm] = String(cfg.digestTime || '22:30').split(':').map(Number);
+    if (p.h * 60 + p.min < dh * 60 + (dm || 0)) return false;
+    const day = `${p.y}-${String(p.m + 1).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+    const stat = await store.getStat(monthKey(t));
+    if (stat.lastDigestDay === day) return false;
+    await store.setStat(monthKey(t), { lastDigestDay: day }); // mark first so it never sends twice
+    const start = fromPkt(p.y, p.m, p.d, 0, 0);
+    const today = (await store.listLeads({ limit: 500 })).filter(l => l.lastInboundAt && new Date(l.lastInboundAt) >= start);
+    const count = (f) => today.filter(f).length;
+    const booked = count(l => l.stage === 'booked');
+    const fresh = count(l => l.firstInboundAt && new Date(l.firstInboundAt) >= start);
+    const needYou = count(l => l.paused || l.stage === 'handoff');
+    const order = { handoff: 0, booked: 1, slot_offered: 2, qualified: 3, new: 4, lost: 5 };
+    const lines = today
+      .sort((a, b) => (order[a.paused ? 'handoff' : a.stage] ?? 9) - (order[b.paused ? 'handoff' : b.stage] ?? 9))
+      .map(l => {
+        const last = (l.messages || []).slice(-1)[0];
+        const said = last ? ` | last: "${String(last.text || '').slice(0, 80)}"` : '';
+        const sc = scoreLead(l, t.getTime());
+        return `- [${sc.grade}] ${l.name || l.profileName || 'Unknown'} (+${l.phone}): ${l.paused ? 'needs you' : (STAGE_LABEL[l.stage] || l.stage)}${l.fromAd ? ' [ad]' : ''}${l.fromForm ? ' [form]' : ''}${said}`;
+      });
+    await alert(`Hassan daily report: ${today.length} chats, ${fresh} new, ${booked} booked`, today.length
+      ? [`Today: ${today.length} people messaged (${fresh} new), ${booked} booked, ${needYou} need you.`, '', ...lines, '', 'Full chats: PP dashboard > Inbox.'].join('\n')
+      : 'Nobody messaged Hassan today.');
+    return true;
+  };
+
   const runScheduled = async () => {
     const results = { followUps: 0, reminders: 0, caughtUp: 0 };
+    try { results.digest = await dailyDigest(); } catch (e) { log.error('[hassan] daily report failed:', e.message); }
     // Replies that were waiting when the server restarted: answer them now (once per message).
     if (pace && store.leadsAwaitingReply) {
       const t = now().getTime();
@@ -844,7 +877,7 @@ const createAgent = (deps) => {
     return store.saveLead(lead);
   });
 
-  return { handleInbound, respond, runScheduled, staffReply, staffStart, formLead, setPaused, followUpLead, formNudgeBatch };
+  return { handleInbound, respond, runScheduled, dailyDigest, staffReply, staffStart, formLead, setPaused, followUpLead, formNudgeBatch };
 };
 
 // 0300 1234567 / +92 300 1234567 / 923001234567 -> 923001234567

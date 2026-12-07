@@ -11,7 +11,7 @@ const { config } = require('./config');
 const { buildSystemPrompt } = require('./playbook');
 
 const HOUR = 3600 * 1000;
-const cfg = () => ({ ...config(), notifyNewLeads: false, pace: { enabled: false }, media: { labPhotos: [], sample: [] }, replyDelayMs: 0, mapsLink: '', freeMode: true, freeServiceMessagesPerMonth: 1000, serviceWarnAt: 900,
+const cfg = () => ({ ...config(), notifyNewLeads: false, dailyDigest: false, pace: { enabled: false }, media: { labPhotos: [], sample: [] }, replyDelayMs: 0, mapsLink: '', freeMode: true, freeServiceMessagesPerMonth: 1000, serviceWarnAt: 900,
   whatsapp: { ...config().whatsapp, appSecret: 'shh', templates: { day3: 'pp_day3', day7: 'pp_day7', reminder: 'pp_reminder', open: 'pp_open' } } });
 
 // ── fakes ────────────────────────────────────────────────────────────────────
@@ -22,6 +22,7 @@ const memoryStore = () => {
     leads, bookings, stats,
     async getLead(p) { return leads.has(p) ? copy(leads.get(p)) : null; },
     async saveLead(l) { const s = { _id: l._id || `L${++id}`, ...copy(l) }; leads.set(l.phone, s); return copy(s); },
+    async listLeads() { return [...leads.values()].map(copy); },
     async leadsAwaitingFollowUp() { return [...leads.values()].filter(l => !l.paused && ['new', 'qualified', 'slot_offered'].includes(l.stage)).map(copy); },
     async bookingsBetween(a, b) { return bookings.filter(x => new Date(x.start) >= a && new Date(x.start) < b).map(copy); },
     async createBooking(b) { const s = { _id: `B${++id}`, ...copy(b) }; bookings.push(s); return copy(s); },
@@ -977,4 +978,15 @@ test('lead score: DHA + OK with price + this week = A; far + browsing + silent =
   assert.strictEqual(scoreLead({ stage: 'booked' }, t).grade, 'A');
   const warm = { stage: 'qualified', lastInboundAt: new Date(t), messages: [{ by: 'lead', text: 'what times do you have tomorrow?', at: new Date(t) }] };
   assert.strictEqual(scoreLead(warm, t).grade, 'B');
+});
+
+test('nightly report: once a day after 22:30 Karachi, lists today\'s chats with grades', async () => {
+  const c = cfg(); c.dailyDigest = true; c.digestTime = '22:30';
+  const h = setup([{ reply: 'Hi! What are you training for?', stage: 'qualified' }], { cfg: c, start: fromPkt(2026, 10, 26, 21, 0) });
+  await h.say('hi, what times do you have?');
+  assert.strictEqual(await h.agent.dailyDigest(), false);       // before 22:30
+  h.advance(2 * HOUR);
+  assert.strictEqual(await h.agent.dailyDigest(), true);
+  assert.ok(h.alerts.some(a => /daily report: 1 chats, 1 new/.test(a)));
+  assert.strictEqual(await h.agent.dailyDigest(), false);       // never twice the same day
 });

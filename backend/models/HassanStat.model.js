@@ -6,7 +6,8 @@ const statSchema = new mongoose.Schema({
   serviceSent: { type: Number, default: 0 }, // service replies outside an ad's free window
   templatesSent: { type: Number, default: 0 },
   warned: { type: Boolean, default: false },
-  limitAlerted: { type: Boolean, default: false }
+  limitAlerted: { type: Boolean, default: false },
+  lastDigestDay: String                          // "2026-12-01": nightly report sent
 }, { timestamps: true });
 
 module.exports = mongoose.models.HassanStat || mongoose.model('HassanStat', statSchema);

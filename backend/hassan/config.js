@@ -118,6 +118,8 @@ const config = () => ({
   alertEmail: process.env.HASSAN_ALERT_EMAIL || '',
   // Email the team the first exchange with every new lead.
   notifyNewLeads: bool(process.env.HASSAN_NOTIFY_NEW_LEADS, true),
+  dailyDigest: bool(process.env.HASSAN_DAILY_DIGEST, true),          // nightly report email
+  digestTime: process.env.HASSAN_DIGEST_TIME || '22:30',              // Karachi time
 
   services: json(process.env.HASSAN_SERVICES, DEFAULT_SERVICES),
   locations: json(process.env.HASSAN_LOCATIONS, DEFAULT_LOCATIONS),
