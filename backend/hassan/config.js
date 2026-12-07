@@ -70,8 +70,11 @@ const config = () => ({
       reminder: process.env.HASSAN_TPL_REMINDER || '',
       open: process.env.HASSAN_TPL_OPEN || 'pp_open',
       // Sent to people who fill a Meta lead form. Falls back to the opening template.
-      form: process.env.HASSAN_TPL_FORM || ''
+      form: process.env.HASSAN_TPL_FORM || '',
+      // Second message, a day later, to form leads who never replied to the opener.
+      formNudge: process.env.HASSAN_TPL_FORM_NUDGE || ''
     },
+    formNudgeText: process.env.HASSAN_TPL_FORM_NUDGE_TEXT || '',
     // What the form template says ({{1}} = first name). Only used if HASSAN_TPL_FORM is set.
     formText: process.env.HASSAN_TPL_FORM_TEXT || ''
   },

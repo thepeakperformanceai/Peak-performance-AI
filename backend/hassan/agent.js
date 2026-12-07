@@ -527,20 +527,16 @@ const createAgent = (deps) => {
     // Worded like a person checking in, and different for different people.
     { key: 'same_day', afterHours: 3, from: 'outbound', freeForm: true,
       text: (n, lead) => lead.mentionedPain
-        ? pick(lead, [`${n ? `${n}, ` : ''}did you want me to set up a time with our physio so they can take a proper look?`,
-                      `Hey${n ? ` ${n}` : ''}, should I find you a physio slot for that?`])
-        : lead.stage === 'slot_offered'
-          ? pick(lead, [`Hey${n ? ` ${n}` : ''}, did either of those times work, or is another evening better for you?`,
-                        `${n ? `${n}, ` : ''}any evening that suits you better? I can check`,
-                        `Hi${n ? ` ${n}` : ''}, just checking if you'd like me to keep one of those times for you`])
-          : pick(lead, [`Hey${n ? ` ${n}` : ''}, anything you'd like to know about the assessment?`,
-                        `${n ? `${n}, ` : ''}happy to answer any questions about how it works`,
-                        `Hi${n ? ` ${n}` : ''}, did you have any questions I can help with?`]) },
+        ? pick(lead, [`${n ? `${n}, ` : ''}how is it feeling today? Whenever you'd like it looked at properly, our physio can see you any evening`,
+                      `Hey${n ? ` ${n}` : ''}, is it still bothering you? Our physio can take a proper look whenever suits you`])
+        : pick(lead, [`Hey${n ? ` ${n}` : ''}, quick question: what's the one thing you'd most like to improve right now? Strength, mobility, or getting rid of a niggle?`,
+                      `${n ? `${n}, ` : ''}what are you training for at the moment? Happy to tell you what the assessment would show for that`,
+                      `Hi${n ? ` ${n}` : ''}, anything you'd like to know about how it works?`]) },
     { key: 'day1', afterHours: 22, from: 'inbound', freeForm: true,
       text: (n, lead) => lead.mentionedPain
         ? `Hi${n ? ` ${n}` : ''}, how's it feeling today? If it's still bothering you, our physio can take a look any evening`
-        : pick(lead, [`Hi${n ? ` ${n}` : ''}, most people who come in are surprised by how different their left and right sides are. Would you like to find out yours?`,
-                      `Hey${n ? ` ${n}` : ''}, if it helps, the whole thing takes 30 mins and you leave knowing exactly what to work on. Want me to check a time?`,
+        : pick(lead, [`Hi${n ? ` ${n}` : ''}, most people who come in are surprised how different their left and right sides are. It's usually the hidden reason progress stalls or niggles keep coming back. Curious what yours looks like?`,
+                      `Hey${n ? ` ${n}` : ''}, the whole thing takes 30 mins and you leave knowing exactly what's holding you back and how to fix it`,
                       `Hi${n ? ` ${n}` : ''}, still thinking about it? Happy to answer anything`]) },
     { key: 'day3', afterHours: 72, from: 'inbound', template: 'day3',
       note: 'Day 3 follow-up (template)' },
@@ -551,6 +547,25 @@ const createAgent = (deps) => {
   const followUpLead = (phone) => serial(phone, async () => {
     const lead = await store.getLead(phone);
     if (!lead || lead.paused || !['new', 'qualified', 'slot_offered'].includes(lead.stage)) return null;
+    // Filled the form, got our opener, never replied: one gentle second message after a day.
+    const formNudgeTpl = cfg.whatsapp.templates.formNudge;
+    if (lead.fromForm && !lead.lastInboundAt && formNudgeTpl && lead.lastOutboundAt && !(lead.followUpsSent || []).includes('form_nudge')) {
+      const since = now().getTime() - new Date(lead.lastOutboundAt).getTime();
+      if (since < 24 * HOUR || since > 96 * HOUR) return null;
+      const first = firstName(lead) || 'there';
+      lead.followUpsSent = [...(lead.followUpsSent || []), 'form_nudge'];
+      try {
+        const waId = await wa.sendTemplate(cfg, lead.phone, formNudgeTpl, [first]);
+        record(lead, 'hassan', String(cfg.whatsapp.formNudgeText || 'Form follow-up (template)').replace('{{1}}', first), { waId, kind: 'template' });
+        lead.lastOutboundAt = now();
+        await store.bumpStat(monthKey(now()), 'templatesSent');
+      } catch (e) {
+        log.error('[hassan] form follow-up failed:', e.response?.data?.error?.message || e.message);
+        record(lead, 'system', 'Form follow-up not sent', { kind: 'note', failed: true });
+      }
+      await store.saveLead(lead);
+      return 'form_nudge';
+    }
     if (!lead.lastOutboundAt || !lead.lastInboundAt) return null;
     if (new Date(lead.lastOutboundAt) < new Date(lead.lastInboundAt)) return null; // we owe them a reply
     const t = now().getTime();

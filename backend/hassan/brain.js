@@ -32,7 +32,7 @@ const buildUserPrompt = ({ lead, messages, slots, now, feedback, medical, priceF
       ? `THEIR FORM ANSWERS (already answered, don't ask these again):\n${lead.formAnswers.map(a => `- ${a.question} ${a.answer}`).join('\n')}\n${
           lead.formAnswers.some(a => /just looking|not right now|no,? not/i.test(a.answer))
             ? 'They are BROWSING ("just looking" / "not right now"). Explain first: answer what they ask, make it about them, ask one question. Only offer times once they show they want to come in.'
-            : 'They said they want to come in soon, so once their questions are answered you can offer two times that match when they said.'}`
+            : 'They said they want to come in soon and have seen the price, but most still don\'t know what the assessment is. Find their goal and explain it in their terms first. Offer two times (matching when they said) once they show interest or ask for times.'}`
       : '',
     '',
     'AVAILABLE SLOTS (every free 30-minute slot for the next week; book using the id in [brackets]):',

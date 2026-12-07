@@ -819,7 +819,38 @@ test('lead says "will let u know but next week": no same-day/day-1/day-3 nudges,
   h.advance(84 * HOUR); await h.agent.followUpLead('923001234567');
   const lead = await h.store.getLead('923001234567');
   assert.ok(lead.followUpsSent.includes('day7'), 'day 7 check-in is the only one attempted');
-  assert.ok(h.wa.sent.slice(0, before).every(m => !/lock one in|Quick one/.test(m.body || '')), 'no nudges before day 7');
+  assert.ok(h.wa.sent.slice(0, before).every(m => !/lock one in|Quick one|quick question/.test(m.body || '')), 'no nudges before day 7');
+});
+
+// ── Selling before booking ──────────────────────────────────────────────────
+test('playbook: explain and sell the goal before offering slots', () => {
+  const { buildSystemPrompt } = require('./playbook');
+  const p = buildSystemPrompt(cfg());
+  assert.match(p, /Paint the dream state/);
+  assert.match(p, /Never offer slots in the same message where you first explain/);
+  assert.doesNotMatch(p, /Every message moves the person one step closer to choosing a time/);
+  assert.doesNotMatch(p, /go straight to offering slots/);
+});
+
+test('nudges ask about their goal instead of pushing a slot', async () => {
+  const h = setup([{ reply: 'What are you hoping to improve?', stage: 'qualified' }]);
+  await h.say('hi');
+  h.advance(3.5 * HOUR);
+  assert.strictEqual(await h.agent.followUpLead('923001234567'), 'same_day');
+  const last = h.wa.sent[h.wa.sent.length - 1];
+  assert.match(last.body, /improve|training for|how it works/);
+  assert.doesNotMatch(last.body, /lock one in|keep one of those times|check a time/);
+});
+
+test('form lead who never replied gets one follow-up template after a day', async () => {
+  const c = cfg(); c.whatsapp.templates.formNudge = 'pp_form_nudge';
+  const s = setup([], { cfg: c });
+  await s.agent.formLead(parseLead(iqbalRaw));
+  s.advance(12 * HOUR); assert.strictEqual(await s.agent.followUpLead('923365695777'), null);
+  s.advance(13 * HOUR); assert.strictEqual(await s.agent.followUpLead('923365695777'), 'form_nudge');
+  assert.strictEqual(s.wa.sent[s.wa.sent.length - 1].template, 'pp_form_nudge');
+  s.advance(30 * HOUR); assert.strictEqual(await s.agent.followUpLead('923365695777'), null);
+  assert.strictEqual(s.wa.sent.filter(m => m.template === 'pp_form_nudge').length, 1);
 });
 
 
