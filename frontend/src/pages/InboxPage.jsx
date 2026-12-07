@@ -36,6 +36,11 @@ const when = (d) => new Date(d).toLocaleString('en-GB', {
   timeZone: 'Asia/Karachi', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'
 })
 
+const GRADE_STYLE = { A: 'bg-red-50 text-red-700 border-red-200', B: 'bg-amber-50 text-amber-700 border-amber-200', C: 'bg-gray-50 text-gray-500 border-gray-200' }
+const GradeBadge = ({ grade }) => (
+  <span className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded border ${GRADE_STYLE[grade] || GRADE_STYLE.C}`}>{grade}</span>
+)
+
 const StageBadge = ({ stage }) => {
   const s = STAGES[stage] || STAGES.new
   return <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${s.cls}`}>{s.label}</span>
@@ -106,12 +111,15 @@ function Chats() {
     return () => clearInterval(t)
   }, [load])
 
+  const isHot = l => l.score?.grade === 'A' && l.stage !== 'booked' && l.stage !== 'lost'
   const shown = leads.filter(l =>
     filter === 'all' ? true :
     filter === 'needs_you' ? l.paused :
     filter === 'booked' ? l.stage === 'booked' :
+    filter === 'hot' ? isHot(l) :
     !l.paused && l.stage !== 'booked')
   const needsYou = leads.filter(l => l.paused).length
+  const hot = leads.filter(isHot).length
 
   return (
     <div className="flex bg-white border border-gray-100 rounded-xl overflow-hidden" style={{ height: 'calc(100vh - 210px)', minHeight: 420 }}>
@@ -124,7 +132,7 @@ function Chats() {
           </button>
         </div>
         <div className="flex gap-1 p-2 border-b border-gray-100 text-xs">
-          {[['all', 'All'], ['needs_you', `Needs you${needsYou ? ` (${needsYou})` : ''}`], ['active', 'Hassan'], ['booked', 'Booked']].map(([id, label]) => (
+          {[['all', 'All'], ['hot', `Call first${hot ? ` (${hot})` : ''}`], ['needs_you', `Needs you${needsYou ? ` (${needsYou})` : ''}`], ['active', 'Hassan'], ['booked', 'Booked']].map(([id, label]) => (
             <button key={id} onClick={() => setFilter(id)}
               className={`px-2 py-1 rounded-md ${filter === id ? 'bg-pp-orangeLite text-pp-orangeDark font-medium' : 'text-gray-500 hover:bg-gray-50'}`}>
               {label}
@@ -142,6 +150,7 @@ function Chats() {
                 <span className="text-[10px] text-gray-400 flex-shrink-0">{timeAgo(l.lastMessage?.at || l.updatedAt)}</span>
               </div>
               <div className="flex items-center gap-1.5 mt-1">
+                {l.score && l.stage !== 'booked' && <GradeBadge grade={l.score.grade} />}
                 <StageBadge stage={l.stage} />
                 {l.fromForm && <span className="text-[10px] text-pp-orangeDark">Form</span>}
                 {l.fromAd && <span className="text-[10px] text-gray-400">Ad</span>}
@@ -229,6 +238,11 @@ function Thread({ phone, onChange }) {
             +{lead.phone}{lead.service ? ` · ${SERVICES[lead.service] || lead.service}` : ''}{lead.fromForm ? ' · filled the lead form' : ''}{lead.fromAd ? ' · from an ad' : ''}{lead.mentionedPain ? ' · mentioned pain or injury' : ''}
             {lead.paused && lead.handoffReason ? ` · ${lead.handoffReason}` : ''}
           </p>
+          {lead.score && lead.stage !== 'booked' && (
+            <p className="text-xs text-gray-700 truncate" title={lead.score.reasons.join('\n')}>
+              <GradeBadge grade={lead.score.grade} /> {lead.score.grade === 'A' ? 'Call within the hour' : lead.score.grade === 'B' ? 'Warm lead' : 'Cold lead'}{lead.score.reasons.length ? ` · ${lead.score.reasons.map(r => r.replace(/^[+-]?\d+ /, '')).join(', ')}` : ''}
+            </p>
+          )}
           {lead.profile && (lead.profile.heightCm || lead.profile.weightKg || lead.profile.email) && (
             <p className="text-xs text-gray-700 truncate">
               Profile: {[lead.profile.heightCm && `${lead.profile.heightCm} cm`, lead.profile.weightKg && `${lead.profile.weightKg} kg`, lead.profile.email].filter(Boolean).join(' · ')}

@@ -37,6 +37,8 @@ const physioReferral = (price, slots) =>
   `A physio session is ${price}. ` +
   (slots.length >= 2 ? `I have ${slots[0].label} or ${slots[1].label}. Which suits you?` : 'Shall I find you a time this week?');
 
+const { scoreLead, GRADE_NOTE } = require('./score');
+
 const createAgent = (deps) => {
   const { cfg, store, brain, wa } = deps;
   const now = deps.now || (() => new Date());
@@ -821,10 +823,13 @@ const createAgent = (deps) => {
         }
       }
       const saved = await store.saveLead(lead);
+      const sc = scoreLead(saved || lead, now().getTime());
+      const tag = `[${sc.grade}] `;
+      const why2 = `\n\nLead score ${sc.grade} (${GRADE_NOTE[sc.grade]}): ${sc.reasons.join(', ') || 'no signals yet'}`;
       if (sent) {
-        await alert(`New form lead: ${f.name || phone}. Hassan messaged them`, `${who} filled the lead form and Hassan has sent them a WhatsApp. He'll take over when they reply.\n\n${answersText}`);
+        await alert(`${tag}New form lead: ${f.name || phone}. Hassan messaged them${sc.grade === 'A' ? '. CALL NOW' : ''}`, `${who} filled the lead form and Hassan has sent them a WhatsApp. He'll take over when they reply.${sc.grade === 'A' ? ' Call them within the hour: they want to come in soon.' : ''}\n\n${answersText}${why2}`);
       } else {
-        await alert(`New form lead: ${f.name || phone}. MESSAGE THEM YOURSELF`, `${who} filled the lead form but Hassan couldn't message them (${why}). Please message them on WhatsApp.\n\n${answersText}`);
+        await alert(`${tag}New form lead: ${f.name || phone}. MESSAGE THEM YOURSELF`, `${who} filled the lead form but Hassan couldn't message them (${why}). Please message them on WhatsApp.\n\n${answersText}${why2}`);
       }
       return { lead: saved, action: sent ? 'messaged' : 'not_sent', why };
     });

@@ -203,6 +203,7 @@ webhookRouter.post('/', (req, res) => {
 const inboxRouter = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
+const { scoreLead } = require('./score');
 const summary = (lead, now) => {
   const cfg = config();
   const last = (lead.messages || [])[lead.messages.length - 1];
@@ -214,6 +215,7 @@ const summary = (lead, now) => {
     fromAd: lead.fromAd, fromForm: !!lead.fromForm, formAnswers: lead.formAnswers || [], profile: lead.profile || null, mentionedPain: !!lead.mentionedPain,
     canReply: serviceWindowOpen(lead, now),
     adWindowOpen: adWindowOpen(lead, now, cfg),
+    score: scoreLead(lead, now),
     lastMessage: last ? { by: last.by, text: last.text, at: last.at } : null,
     updatedAt: lead.updatedAt
   };

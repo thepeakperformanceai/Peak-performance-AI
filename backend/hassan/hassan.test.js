@@ -960,3 +960,21 @@ test('first reply to a new lead emails the team once', async () => {
   await h.say('hi'); await h.say('padel');
   assert.strictEqual(h.alerts.filter(a => /^New lead:/.test(a)).length, 1);
 });
+
+// ── lead score ──────────────────────────────────────────────────────────────
+const { scoreLead } = require('./score');
+test('lead score: DHA + OK with price + this week = A; far + browsing + silent = C', () => {
+  const t = Date.parse('2026-12-07T10:00:00Z');
+  const hot = { fromForm: true, stage: 'qualified', formAnswers: [
+    { question: 'Which area do you live in?', answer: 'DHA' },
+    { question: 'The assessment is PKR 8,000... Does that work for you?', answer: "Yes, i'd like to book" },
+    { question: 'When would you like to come in?', answer: 'This week' }], messages: [] };
+  assert.strictEqual(scoreLead(hot, t).grade, 'A');
+  const cold = { fromForm: true, stage: 'qualified', lastOutboundAt: new Date(t - 72 * 3600e3), formAnswers: [
+    { question: 'Which area do you live in?', answer: 'Other area' },
+    { question: 'When would you like to come in?', answer: 'Just looking for now' }], messages: [{ by: 'hassan', text: 'hi', at: new Date(t - 72 * 3600e3) }] };
+  assert.strictEqual(scoreLead(cold, t).grade, 'C');
+  assert.strictEqual(scoreLead({ stage: 'booked' }, t).grade, 'A');
+  const warm = { stage: 'qualified', lastInboundAt: new Date(t), messages: [{ by: 'lead', text: 'what times do you have tomorrow?', at: new Date(t) }] };
+  assert.strictEqual(scoreLead(warm, t).grade, 'B');
+});
