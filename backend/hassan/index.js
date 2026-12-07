@@ -116,10 +116,18 @@ webhookRouter.get('/free-guide.pdf', (req, res) => {
 // Lab photos and sample report/card Hassan sends (Meta downloads them from here).
 webhookRouter.get('/media/:file', (req, res) => {
   const name = String(req.params.file || '');
-  if (!/^(lab|sample)[\w .()-]*\.(jpe?g|png|pdf)$/i.test(name)) return res.sendStatus(404);
+  if (!/^((lab|sample)[\w .()-]*\.(jpe?g|png|pdf)|video[\w .()-]*\.mp4)$/i.test(name)) return res.sendStatus(404);
   const file = require('path').join(config().media.dir, name);
   if (!require('fs').existsSync(file)) return res.sendStatus(404);
   res.sendFile(file);
+});
+
+// Send the form follow-up (e.g. the plateau video) to form leads who never replied.
+// Preview: /form-nudge?key=…&limit=10   Send for real: add &send=1
+webhookRouter.get('/form-nudge', async (req, res) => {
+  if (!keyOk(req)) return res.sendStatus(403);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 200);
+  res.json(await getAgent().formNudgeBatch({ limit, send: req.query.send === '1' }));
 });
 
 // Check lead forms right now: /form-sync?key=…  (optional &hours=48 to look further back)

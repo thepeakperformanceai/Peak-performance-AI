@@ -17,14 +17,14 @@ const sendText = async (cfg, to, body) => {
 };
 
 // params: list of strings for the template body's {{1}}, {{2}} …
-const sendTemplate = async (cfg, to, name, params = []) => {
+// opts.headerVideo: public https link for a template with a video header.
+const sendTemplate = async (cfg, to, name, params = [], opts = {}) => {
+  const components = [];
+  if (opts.headerVideo) components.push({ type: 'header', parameters: [{ type: 'video', video: { link: opts.headerVideo } }] });
+  if (params.length) components.push({ type: 'body', parameters: params.map(text => ({ type: 'text', text: String(text) })) });
   const res = await api(cfg).post('/messages', {
     messaging_product: 'whatsapp', to, type: 'template',
-    template: {
-      name,
-      language: { code: cfg.whatsapp.templateLanguage },
-      components: params.length ? [{ type: 'body', parameters: params.map(text => ({ type: 'text', text: String(text) })) }] : []
-    }
+    template: { name, language: { code: cfg.whatsapp.templateLanguage }, components }
   });
   return res.data?.messages?.[0]?.id || null;
 };

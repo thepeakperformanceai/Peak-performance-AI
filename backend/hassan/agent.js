@@ -559,6 +559,59 @@ const createAgent = (deps) => {
       note: 'Day 7 follow-up (template)' }
   ];
 
+  // The form follow-up template (optionally with a video header). Marks it sent even if it fails: never retried.
+  const sendFormNudge = async (lead) => {
+    const tpl = cfg.whatsapp.templates.formNudge;
+    const first = firstName(lead) || 'there';
+    const vars = cfg.whatsapp.formNudgeVars ?? 1;
+    const video = cfg.whatsapp.formNudgeHasVideo !== false ? (cfg.media?.formNudgeVideo || '') : '';
+    lead.followUpsSent = [...(lead.followUpsSent || []), 'form_nudge'];
+    try {
+      const waId = await wa.sendTemplate(cfg, lead.phone, tpl, vars > 0 ? [first] : [], video ? { headerVideo: video } : {});
+      const text = String(cfg.whatsapp.formNudgeText || 'Form follow-up (template)').replace('{{1}}', first);
+      record(lead, 'hassan', video ? `[video] ${text}` : text, { waId, kind: 'template' });
+      lead.lastOutboundAt = now();
+      await store.bumpStat(monthKey(now()), 'templatesSent');
+      return true;
+    } catch (e) {
+      log.error('[hassan] form follow-up failed:', e.response?.data?.error?.message || e.message);
+      record(lead, 'system', 'Form follow-up not sent', { kind: 'note', failed: true });
+      return false;
+    }
+  };
+
+  // Form leads who got the opener at least a day ago and never replied, and haven't had the follow-up.
+  const silentFormLeads = async () => {
+    const cutoff = now().getTime() - 24 * HOUR;
+    return (await store.leadsAwaitingFollowUp())
+      .filter(l => l.fromForm && !l.lastInboundAt && !l.notInterested && l.lastOutboundAt && new Date(l.lastOutboundAt).getTime() < cutoff)
+      .filter(l => !(l.followUpsSent || []).includes('form_nudge'))
+      .sort((a, b) => new Date(b.formAt || b.lastOutboundAt) - new Date(a.formAt || a.lastOutboundAt));
+  };
+
+  // One-off batch: preview by default, send only when asked.
+  const formNudgeBatch = async ({ limit = 10, send = false } = {}) => {
+    const tpl = cfg.whatsapp.templates.formNudge;
+    if (!tpl) return { ok: false, error: 'Set HASSAN_TPL_FORM_NUDGE to the approved template name first.' };
+    const all = await silentFormLeads();
+    const pick = all.slice(0, limit);
+    const people = pick.map(l => ({ name: l.name || l.profileName || '-', phone: `...${String(l.phone).slice(-4)}`, formAt: l.formAt || null }));
+    if (!send) return { ok: true, preview: true, template: tpl, video: cfg.media?.formNudgeVideo || null, eligible: all.length, wouldSend: people };
+    let sent = 0, failed = 0;
+    for (const l of pick) {
+      const ok = await serial(l.phone, async () => {
+        const lead = await store.getLead(l.phone);
+        if (!lead || lead.lastInboundAt || (lead.followUpsSent || []).includes('form_nudge')) return null;
+        const r = await sendFormNudge(lead);
+        await store.saveLead(lead);
+        return r;
+      });
+      if (ok) sent++; else if (ok === false) failed++;
+      await sleep(1500);
+    }
+    return { ok: true, sent, failed, remaining: Math.max(all.length - pick.length, 0), people };
+  };
+
   const followUpLead = (phone) => serial(phone, async () => {
     const lead = await store.getLead(phone);
     if (!lead || lead.paused || !['new', 'qualified', 'slot_offered'].includes(lead.stage)) return null;
@@ -567,17 +620,7 @@ const createAgent = (deps) => {
     if (lead.fromForm && !lead.lastInboundAt && formNudgeTpl && lead.lastOutboundAt && !(lead.followUpsSent || []).includes('form_nudge')) {
       const since = now().getTime() - new Date(lead.lastOutboundAt).getTime();
       if (since < 24 * HOUR || since > 96 * HOUR) return null;
-      const first = firstName(lead) || 'there';
-      lead.followUpsSent = [...(lead.followUpsSent || []), 'form_nudge'];
-      try {
-        const waId = await wa.sendTemplate(cfg, lead.phone, formNudgeTpl, [first]);
-        record(lead, 'hassan', String(cfg.whatsapp.formNudgeText || 'Form follow-up (template)').replace('{{1}}', first), { waId, kind: 'template' });
-        lead.lastOutboundAt = now();
-        await store.bumpStat(monthKey(now()), 'templatesSent');
-      } catch (e) {
-        log.error('[hassan] form follow-up failed:', e.response?.data?.error?.message || e.message);
-        record(lead, 'system', 'Form follow-up not sent', { kind: 'note', failed: true });
-      }
+      await sendFormNudge(lead);
       await store.saveLead(lead);
       return 'form_nudge';
     }
@@ -796,7 +839,7 @@ const createAgent = (deps) => {
     return store.saveLead(lead);
   });
 
-  return { handleInbound, respond, runScheduled, staffReply, staffStart, formLead, setPaused, followUpLead };
+  return { handleInbound, respond, runScheduled, staffReply, staffStart, formLead, setPaused, followUpLead, formNudgeBatch };
 };
 
 // 0300 1234567 / +92 300 1234567 / 923001234567 -> 923001234567

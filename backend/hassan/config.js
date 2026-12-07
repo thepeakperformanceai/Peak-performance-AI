@@ -38,7 +38,9 @@ const mediaConfig = () => {
   return {
     dir: MEDIA_DIR,
     labPhotos: list(process.env.HASSAN_LAB_PHOTOS).length ? list(process.env.HASSAN_LAB_PHOTOS) : local(/^lab[^/]*\.(jpe?g|png)$/i).slice(0, 4),
-    sample: list(process.env.HASSAN_SAMPLE_MEDIA).length ? list(process.env.HASSAN_SAMPLE_MEDIA) : local(/^sample[^/]*\.(jpe?g|png|pdf)$/i).slice(0, 3)
+    sample: list(process.env.HASSAN_SAMPLE_MEDIA).length ? list(process.env.HASSAN_SAMPLE_MEDIA) : local(/^sample[^/]*\.(jpe?g|png|pdf)$/i).slice(0, 3),
+    // Video for the form follow-up template's header (e.g. the plateau video).
+    formNudgeVideo: process.env.HASSAN_TPL_FORM_NUDGE_VIDEO || local(/^video[^/]*\.mp4$/i)[0] || ''
   };
 };
 
@@ -75,6 +77,10 @@ const config = () => ({
       formNudge: process.env.HASSAN_TPL_FORM_NUDGE || ''
     },
     formNudgeText: process.env.HASSAN_TPL_FORM_NUDGE_TEXT || '',
+    // How many {{n}} variables the form follow-up body has (0 = none, 1 = first name).
+    formNudgeVars: Number(process.env.HASSAN_TPL_FORM_NUDGE_VARS ?? 1),
+    // Does the form follow-up template have a video header? (on by default when a video is available)
+    formNudgeHasVideo: process.env.HASSAN_TPL_FORM_NUDGE_HAS_VIDEO !== 'false',
     // What the form template says ({{1}} = first name). Only used if HASSAN_TPL_FORM is set.
     formText: process.env.HASSAN_TPL_FORM_TEXT || ''
   },

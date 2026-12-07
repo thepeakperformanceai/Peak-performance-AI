@@ -36,7 +36,7 @@ const fakeWa = () => {
   const sent = [];
   return { sent,
     async sendText(c, to, body) { sent.push({ to, body }); return `out${sent.length}`; },
-    async sendTemplate(c, to, name, params) { sent.push({ to, template: name, params }); return `tpl${sent.length}`; },
+    async sendTemplate(c, to, name, params, opts) { sent.push({ to, template: name, params, ...(opts ? { opts } : {}) }); return `tpl${sent.length}`; },
     async sendDocument(c, to, link, filename, caption) { sent.push({ to, document: link, filename, caption }); return `doc${sent.length}`; },
     async markRead() {} };
 };
@@ -865,6 +865,25 @@ test('form lead who never replied gets one follow-up template after a day', asyn
   assert.strictEqual(s.wa.sent.filter(m => m.template === 'pp_form_nudge').length, 1);
 });
 
+
+test('form follow-up batch: preview first, then sends the video template once, skips people who replied', async () => {
+  const c = cfg(); c.whatsapp.templates.formNudge = 'pp_plateau_video'; c.whatsapp.formNudgeVars = 0;
+  c.media = { ...c.media, formNudgeVideo: 'https://x.test/video-plateau.mp4' };
+  const s = setup([{ reply: 'Hey! What are you training for?', stage: 'qualified' }], { cfg: c });
+  await s.agent.formLead(parseLead(iqbalRaw));
+  await s.say('hi there');            // this person replied: must be skipped
+  s.advance(5 * 24 * HOUR);
+  const preview = await s.agent.formNudgeBatch({ limit: 10 });
+  assert.strictEqual(preview.preview, true);
+  assert.strictEqual(preview.eligible, 1);
+  assert.ok(!s.wa.sent.some(m => m.template === 'pp_plateau_video'));
+  const r = await s.agent.formNudgeBatch({ limit: 10, send: true });
+  assert.strictEqual(r.sent, 1);
+  const msg = s.wa.sent.find(m => m.template === 'pp_plateau_video');
+  assert.deepStrictEqual(msg.params, []);
+  assert.strictEqual(msg.opts.headerVideo, 'https://x.test/video-plateau.mp4');
+  assert.strictEqual((await s.agent.formNudgeBatch({ limit: 10, send: true })).sent, 0);
+});
 
 // ── sounding human (Dec 2026) ────────────────────────────────────────────────
 const { cleanFirstName, humanize, splitMessages } = require('./rules');
