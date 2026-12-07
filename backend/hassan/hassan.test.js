@@ -242,10 +242,22 @@ test('"Am I talking to a real person?" gets an honest answer', async () => {
   assert.ok(!(await h.store.getLead('923001234567')).paused);
 });
 
-test('voice note: asks them to type', async () => {
+test('voice note it cannot open: asks them to type and alerts Faraz', async () => {
   const h = setup([]);
   await h.say(null, { type: 'audio' });
   assert.strictEqual(h.wa.sent[0].body, NON_TEXT_REPLY);
+  assert.ok(h.alerts.some(a => /Voice note/.test(a)));
+});
+
+test('voice note: transcribed and answered like a typed message', async () => {
+  const h = setup([{ reply: 'Sure! Our assessment is PKR 3,000.', stage: 'qualified' }]);
+  h.wa.downloadMedia = async () => ({ data: Buffer.from('x'), mime: 'audio/ogg' });
+  h.brain.transcribe = async () => 'bhai assessment kitne ka hai';
+  await h.say(null, { type: 'audio', mediaId: 'm1' });
+  const lead = await h.store.getLead('923001234567');
+  assert.ok(lead.messages.some(m => m.kind === 'voice' && /kitne ka hai/.test(m.text)));
+  assert.notStrictEqual(h.wa.sent[0].body, NON_TEXT_REPLY);
+  assert.ok(!h.alerts.some(a => /Voice note/.test(a)));
 });
 
 test('booking: picks Thursday 7pm → booked, confirmed, slot no longer offered', async () => {

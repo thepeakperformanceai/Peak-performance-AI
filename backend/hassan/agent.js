@@ -24,7 +24,7 @@ const DEFERRAL = /\b(next week|next month|after (eid|the weekend|this week)|let 
 const PROFILE_ASK = 'To set up your profile before you arrive, could you send your height, weight and email address?';
 const profileMissing = (p = {}) => [!p.heightCm && 'height', !p.weightKg && 'weight', !p.email && 'email address'].filter(Boolean);
 const joinList = (xs) => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
-const NON_TEXT_REPLY = 'Sorry, I can only read typed messages here. Could you type your question for me?';
+const NON_TEXT_REPLY = "Sorry, I couldn't open that here. Could you type it out for me?";
 
 // Used when the lead pushes back on price and the AI can't produce a safe reply.
 const fixedPriceReply = (service, price, slots) =>
@@ -205,7 +205,18 @@ const createAgent = (deps) => {
       lead.adEntryAt = at;
       lead.adHeadline = msg.adHeadline;
     }
-    record(lead, 'lead', msg.text ?? `[${msg.type} message]`, { waId: msg.id, kind: msg.type || 'text' });
+    let text = msg.text, kind = msg.type || 'text';
+    // Voice notes: listen (transcribe) and treat it like a typed message.
+    if (msg.type === 'audio' && msg.mediaId && wa.downloadMedia && brain.transcribe) {
+      try {
+        const file = await wa.downloadMedia(cfg, msg.mediaId);
+        text = `🎤 ${await brain.transcribe(cfg, file.data, file.mime || msg.mime || 'audio/ogg')}`;
+        kind = 'voice';
+      } catch (e) {
+        log.warn?.(`[hassan] couldn't transcribe a voice note: ${e.message}`);
+      }
+    }
+    record(lead, 'lead', text ?? `[${msg.type} message]`, { waId: msg.id, kind });
     // With human pace, the blue ticks come when Hassan "picks up the phone", not instantly.
     if (wa.markRead && !pace) Promise.resolve().then(() => wa.markRead(cfg, msg.id)).catch(() => {});
     return { lead: await store.saveLead(lead), stored: true };
@@ -262,7 +273,7 @@ const createAgent = (deps) => {
     return ok;
   };
 
-  const TEXT_KINDS = new Set(['text', 'button', 'interactive']);
+  const TEXT_KINDS = new Set(['text', 'button', 'interactive', 'voice']);
 
   // 3) Answer everything the lead said since our last message.
   const respondNow = async (phone) => {
@@ -279,7 +290,7 @@ const createAgent = (deps) => {
     // A 👍 or other emoji reaction needs no reply.
     const needsReply = pending.filter(m => (m.kind || 'text') !== 'reaction');
     if (!needsReply.length) return { skipped: 'reaction_only' };
-    const texts = needsReply.filter(m => TEXT_KINDS.has(m.kind || 'text')).map(m => m.text);
+    const texts = needsReply.filter(m => TEXT_KINDS.has(m.kind || 'text')).map(m => String(m.text).replace(/^🎤 /, '(voice note) '));
     const text = texts.length ? texts.join('\n') : null;
 
     // A person is handling this chat: stay quiet, nudge them.
@@ -297,6 +308,10 @@ const createAgent = (deps) => {
     await typing(lead);
 
     if (text === null) {
+      if (needsReply.some(m => m.kind === 'audio')) {
+        await alert(`Voice note from ${lead.name || lead.profileName || lead.phone}: Hassan couldn't listen to it`,
+          `Hassan asked them to type it. If they don't, call them on +${lead.phone} today: the WhatsApp reply window closes 24 hours after their message.`);
+      }
       await sendText(lead, NON_TEXT_REPLY);
       return { lead: await store.saveLead(lead), action: 'non_text' };
     }

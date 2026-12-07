@@ -82,6 +82,8 @@ const parseWebhook = (body) => {
         else if (m.type === 'reaction') text = m.reaction?.emoji ? `Reacted ${m.reaction.emoji}` : 'Removed a reaction';
         out.push({
           id: m.id,
+          mediaId: m.audio?.id || null,
+          mime: m.audio?.mime_type || null,
           from: m.from,
           to: v.metadata?.phone_number_id || null, // which of our numbers it was sent to
           profileName: names.get(m.from) || null,
@@ -98,4 +100,12 @@ const parseWebhook = (body) => {
   return out;
 };
 
-module.exports = { sendText, sendTemplate, sendDocument, sendImage, markRead, validSignature, parseWebhook };
+// Voice notes: ask Meta for the file's URL, then download it with the same token.
+const downloadMedia = async (cfg, mediaId) => {
+  const auth = { Authorization: `Bearer ${cfg.whatsapp.token}` };
+  const meta = await axios.get(`https://graph.facebook.com/${cfg.whatsapp.apiVersion}/${mediaId}`, { headers: auth, timeout: 15000 });
+  const file = await axios.get(meta.data.url, { headers: auth, responseType: 'arraybuffer', timeout: 30000, maxContentLength: 16 * 1024 * 1024 });
+  return { data: Buffer.from(file.data), mime: (meta.data.mime_type || 'audio/ogg').split(';')[0] };
+};
+
+module.exports = { downloadMedia, sendText, sendTemplate, sendDocument, sendImage, markRead, validSignature, parseWebhook };

@@ -121,4 +121,32 @@ const think = async (cfg, input, wait = sleep) => {
   throw last;
 };
 
-module.exports = { think, buildUserPrompt, parseDecision };
+// Voice note → text. Keeps Urdu as Roman Urdu so Hassan reads it like a typed message.
+const transcribe = async (cfg, data, mime) => {
+  if (!cfg.gemini.key) throw new Error('no Gemini key');
+  let last;
+  for (const model of cfg.gemini.models) {
+    try {
+      const res = await axios.post(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          contents: [{ role: 'user', parts: [
+            { inlineData: { mimeType: mime, data: data.toString('base64') } },
+            { text: 'This is a WhatsApp voice note to a sports testing lab in Karachi. Write down exactly what the person says. ' +
+                    'Write Urdu in Roman Urdu (English letters), keep English words as English. Output only the words spoken, nothing else. ' +
+                    'If there is no speech, output: [no speech]' }
+          ] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 1024,
+            ...(/2\.5-flash/i.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}) }
+        },
+        { headers: { 'x-goog-api-key': cfg.gemini.key, 'Content-Type': 'application/json' }, timeout: 30000 }
+      );
+      const t = (res.data?.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
+      if (!t || /^\[no speech\]$/i.test(t)) throw new Error('no speech found');
+      return t;
+    } catch (e) { last = e; }
+  }
+  throw last;
+};
+
+module.exports = { transcribe, think, buildUserPrompt, parseDecision };
