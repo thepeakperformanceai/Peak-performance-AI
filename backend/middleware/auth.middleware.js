@@ -48,6 +48,18 @@ const adminOnly = (req, res, next) => {
 };
 
 /**
+ * Restricts a route to the Hassan inbox team: admins and sales staff
+ */
+const inboxAccess = (req, res, next) => {
+  if (!req.user || !['admin', 'sales'].includes(req.user.role)) {
+    const err = new Error('Inbox access required.');
+    err.statusCode = 403;
+    return next(err);
+  }
+  next();
+};
+
+/**
  * Builds a Mongo filter scoped to the logged-in user.
  * Admins see everything; normal users only see their own docs.
  *
@@ -59,4 +71,4 @@ const ownerFilter = (req, extra = {}) => {
   return { ...extra, user: req.user._id };
 };
 
-module.exports = { protect, adminOnly, ownerFilter };
+module.exports = { protect, adminOnly, inboxAccess, ownerFilter };

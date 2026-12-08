@@ -59,8 +59,30 @@ const promoteAdmins = async () => {
   }
 };
 
+// SALES_EMAILS: comma-separated emails of EXISTING accounts that get the
+// Hassan inbox (and nothing else admin-only). Removing an email from the list
+// turns that account back into a normal user on the next restart.
+// Admins are never touched here.
+const syncSalesUsers = async () => {
+  if (process.env.SALES_EMAILS === undefined) return;
+  const emails = process.env.SALES_EMAILS
+    .split(',').map(e => e.toLowerCase().trim()).filter(Boolean);
+  try {
+    for (const email of emails) {
+      const res = await User.updateOne({ email, role: 'user' }, { $set: { role: 'sales' } });
+      if (res.modifiedCount) console.log(`✓ ${email} now has Hassan inbox access`);
+      else if (!(await User.exists({ email }))) console.warn(`SALES_EMAILS: no account found for ${email} (sign up first)`);
+    }
+    const removed = await User.updateMany({ role: 'sales', email: { $nin: emails } }, { $set: { role: 'user' } });
+    if (removed.modifiedCount) console.log(`✓ Removed inbox access from ${removed.modifiedCount} account(s)`);
+  } catch (error) {
+    console.error('Sales access sync failed:', error.message);
+  }
+};
+
 const seedAdminUser = async () => {
   await promoteAdmins();
+  await syncSalesUsers();
   const admins = parseAdminEntries();
 
   if (!admins.length) {

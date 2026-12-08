@@ -119,7 +119,7 @@ app.use('/api', protect);
 app.use('/api/report', reportRoutes);
 app.use('/api/exercises', exerciseRoutes);
 app.use('/api/vald', valdRoutes);
-app.use('/api/hassan', require('./middleware/auth.middleware').adminOnly, hassan.inboxRouter);
+app.use('/api/hassan', require('./middleware/auth.middleware').inboxAccess, hassan.inboxRouter);
 hassan.startScheduler();
 
 // Error handling middleware (must be last)

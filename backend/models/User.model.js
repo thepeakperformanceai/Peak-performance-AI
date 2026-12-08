@@ -22,7 +22,7 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['user', 'admin'],
+    enum: ['user', 'sales', 'admin'],   // sales = Hassan inbox only
     default: 'user'
   },
   emailVerifiedAt: {

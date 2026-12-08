@@ -59,7 +59,7 @@ export default function Sidebar({ activePage, onNavigate }) {
         </p>
 
         {NAV_ITEMS.slice(0, 4)
-          .filter(item => item.id !== 'inbox' || user?.role === 'admin')
+          .filter(item => item.id !== 'inbox' || ['admin', 'sales'].includes(user?.role))
           .map(item => (
           <button
             key={item.id}
